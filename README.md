@@ -2,9 +2,29 @@
 
 Rice Arch : bspwm + polybar, tout en noir. Configuré entièrement depuis un seul fichier (`~/.config/rice-noir/theme.json`) avec l'outil **ricectl**.
 
+![rice-noir — aperçu (config blackout)](screenshots/blackout/2026-11-29_21-46-38.png)
+
 ```
  1  2  3  4  5    Daft Punk - Veridis Quo        ven. 27 nov  23:07      7%  󰍛 3.41 GiB   41%   MaBox   78%
 ```
+
+## Rices (exemples)
+
+Quelques rices réalisés avec **ricectl**. Tout part d'un seul fichier `~/.config/rice-noir/theme.json` ; tu peux sauvegarder/recharger une config (`ricectl save <nom>` / `ricectl load <nom>`, `ricectl export` / `ricectl import`) et partager un profil. Captures 1366×768.
+
+### blackout
+
+![blackout 1](screenshots/blackout/2026-11-29_21-46-07.png)
+
+![blackout 2](screenshots/blackout/2026-11-29_21-46-38.png)
+
+![blackout pasted](screenshots/blackout/pasted-image.png)
+
+### blue
+
+![blue 1](screenshots/blue/2026-11-29_21-56-12.png)
+
+![blue 2](screenshots/blue/2026-11-29_21-58-39.png)
 
 ## Installation
 
