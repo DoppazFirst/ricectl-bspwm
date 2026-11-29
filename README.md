@@ -8,12 +8,18 @@ Rice Arch : bspwm + polybar, tout en noir. Configuré entièrement depuis un seu
 
 ## Installation
 
+Sur **Arch Linux**. Ne pas lancer en root. Clonage du repo (le dossier s'appelle `ricectl-bspwm`, le nom `rice-noir` reste le nom du thème) :
+
 ```bash
-tar xzf rice-noir.tar.gz && cd rice-noir
+git clone https://github.com/DoppazFirst/ricectl-bspwm.git
+cd ricectl-bspwm
 ./install.sh            # paquets + configs (demande avant d'installer)
 ./install.sh --no-pkgs  # configs seulement
 ./install.sh -y         # sans questions
 ```
+
+Sans git : **Code → Download ZIP** sur GitHub, décompresse, `cd ricectl-bspwm`, puis `./install.sh`.
+L'installeur se place lui-même dans le bon dossier (`cd "$(dirname "$0")"`), donc le nom du dossier décompressé/cloné n'a pas d'importance.
 
 Ensuite : `startx` (ou choisis bspwm dans ton gestionnaire de connexion).
 Tes anciennes configs sont copiées dans `~/.config/rice-noir-backup-<date>/`.
