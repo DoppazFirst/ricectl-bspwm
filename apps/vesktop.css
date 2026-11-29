@@ -1,0 +1,44 @@
+/**
+ * @name rice-noir
+ * @description Couleurs du rice noir (généré par ricectl)
+ * @author ricectl
+ * @version 1.0
+ */
+:root, .theme-dark, .theme-darker, .theme-midnight, .visual-refresh {
+  --background-primary: {{colors.bg}};
+  --background-secondary: {{colors.bg}};
+  --background-secondary-alt: {{colors.bg_alt}};
+  --background-tertiary: {{colors.bg}};
+  --background-floating: {{colors.bg_alt}};
+  --background-accent: {{colors.border_inactive}};
+  --background-modifier-hover: {{colors.bg_alt}};
+  --background-modifier-selected: {{colors.border_inactive}};
+  --background-base-lowest: {{colors.bg}};
+  --background-base-lower: {{colors.bg}};
+  --background-base-low: {{colors.bg}};
+  --background-surface-high: {{colors.bg_alt}};
+  --background-surface-higher: {{colors.bg_alt}};
+  --background-surface-highest: {{colors.bg_alt}};
+  --bg-base-primary: {{colors.bg}};
+  --bg-base-secondary: {{colors.bg}};
+  --bg-base-tertiary: {{colors.bg}};
+  --bg-surface-raised: {{colors.bg_alt}};
+  --bg-surface-overlay: {{colors.bg_alt}};
+  --chat-background: {{colors.bg}};
+  --channeltextarea-background: {{colors.bg_alt}};
+  --input-background: {{colors.bg_alt}};
+  --modal-background: {{colors.bg}};
+  --text-normal: {{colors.fg}};
+  --text-default: {{colors.fg}};
+  --text-muted: {{colors.fg_dim}};
+  --header-primary: {{colors.accent}};
+  --header-secondary: {{colors.icon}};
+  --interactive-normal: {{colors.icon}};
+  --interactive-hover: {{colors.fg}};
+  --interactive-active: {{colors.accent}};
+  --channels-default: {{colors.icon}};
+  --border-subtle: {{colors.border_inactive}};
+  --border-faint: {{colors.border_inactive}};
+  --brand-experiment: {{colors.border_active}};
+  --brand-500: {{colors.border_active}};
+}

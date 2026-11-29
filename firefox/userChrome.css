@@ -1,0 +1,62 @@
+/* rice-noir — généré par ricectl (ne pas éditer, ricectl > navigateur) */
+
+:root {
+  --rn-bg: {{colors.bg}};
+  --rn-bg-alt: {{colors.bg_alt}};
+  --rn-fg: {{colors.fg}};
+  --rn-dim: {{colors.fg_dim}};
+  --rn-accent: {{colors.accent}};
+  --rn-border: {{colors.border_inactive}};
+  --rn-border-hi: {{colors.border_active}};
+  --rn-radius: {{corners.windows}}px;
+
+  --lwt-accent-color: var(--rn-bg) !important;
+  --lwt-text-color: var(--rn-fg) !important;
+  --toolbar-bgcolor: var(--rn-bg) !important;
+  --toolbar-color: var(--rn-fg) !important;
+  --toolbox-bgcolor: var(--rn-bg) !important;
+  --toolbox-textcolor: var(--rn-fg) !important;
+  --toolbar-field-background-color: var(--rn-bg-alt) !important;
+  --toolbar-field-color: var(--rn-fg) !important;
+  --toolbar-field-border-color: var(--rn-border) !important;
+  --toolbar-field-focus-background-color: var(--rn-bg-alt) !important;
+  --toolbar-field-focus-color: var(--rn-accent) !important;
+  --toolbar-field-focus-border-color: var(--rn-border-hi) !important;
+  --tab-selected-bgcolor: var(--rn-bg-alt) !important;
+  --tab-selected-textcolor: var(--rn-accent) !important;
+  --tab-border-radius: var(--rn-radius) !important;
+  --tabs-border-color: transparent !important;
+  --chrome-content-separator-color: var(--rn-border) !important;
+  --arrowpanel-background: var(--rn-bg) !important;
+  --arrowpanel-color: var(--rn-fg) !important;
+  --arrowpanel-border-color: var(--rn-border) !important;
+  --arrowpanel-border-radius: var(--rn-radius) !important;
+  --panel-separator-color: var(--rn-border) !important;
+  --urlbarView-highlight-background: var(--rn-bg-alt) !important;
+  --urlbarView-highlight-color: var(--rn-accent) !important;
+  --sidebar-background-color: var(--rn-bg) !important;
+  --sidebar-text-color: var(--rn-fg) !important;
+  --newtab-background-color: var(--rn-bg) !important;
+  --focus-outline-color: var(--rn-border-hi) !important;
+}
+
+#navigator-toolbox, #TabsToolbar, #nav-bar, #PersonalToolbar, #titlebar {
+  background: var(--rn-bg) !important;
+  color: var(--rn-fg) !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+#navigator-toolbox { border-bottom: 1px solid var(--rn-border) !important; }
+
+.tab-background { border-radius: var(--rn-radius) !important; }
+.tab-background:is([selected], [multiselected]) {
+  background: var(--rn-bg-alt) !important;
+  box-shadow: none !important;
+  outline: 1px solid var(--rn-border) !important;
+}
+.tabbrowser-tab:not([selected]) .tab-label { color: var(--rn-dim) !important; }
+
+#urlbar-background, #searchbar { border-radius: var(--rn-radius) !important; }
+#urlbar[focused] #urlbar-background { outline: 1px solid var(--rn-border-hi) !important; }
+
+#browser, #tabbrowser-tabpanels, #sidebar-box { background: var(--rn-bg) !important; }

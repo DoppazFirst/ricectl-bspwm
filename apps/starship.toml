@@ -1,0 +1,38 @@
+# rice-noir — généré par ricectl (supprime cette ligne pour garder tes modifs)
+add_newline = false
+format = """{{prompt.format}}"""
+
+[directory]
+style = "bold {{colors.accent}}"
+truncation_length = 3
+truncation_symbol = "…/"
+format = "[$path]($style) "
+
+[git_branch]
+symbol = " "
+style = "{{colors.icon}}"
+format = "[$symbol$branch]($style) "
+
+[git_status]
+style = "{{colors.fg_dim}}"
+format = "[$all_status$ahead_behind]($style) "
+
+[cmd_duration]
+min_time = 2000
+style = "{{colors.fg_dim}}"
+format = "[$duration]($style) "
+
+[username]
+show_always = true
+style_user = "{{colors.icon}}"
+style_root = "bold {{colors.urgent}}"
+format = "[$user]($style) "
+
+[hostname]
+ssh_only = false
+style = "{{colors.fg_dim}}"
+format = "[@$hostname]($style) "
+
+[character]
+success_symbol = '''[{{prompt.symbol_esc}}]({{colors.accent}})'''
+error_symbol = '''[{{prompt.symbol_esc}}]({{colors.urgent}})'''

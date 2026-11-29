@@ -1,0 +1,31 @@
+# rice-noir — généré par ricectl
+Window.SetBackgroundTopColor({{rgbf.bg}});
+Window.SetBackgroundBottomColor({{rgbf.bg}});
+
+dot.image = Image.Text("●", {{rgbf.accent}}, 1, "Sans 22");
+dot.sprite = Sprite(dot.image);
+dot.sprite.SetX(Window.GetWidth() / 2 - dot.image.GetWidth() / 2);
+dot.sprite.SetY(Window.GetHeight() / 2 - dot.image.GetHeight() / 2);
+
+t = 0;
+fun refresh_callback() {
+    t++;
+    dot.sprite.SetOpacity(0.25 + 0.75 * Math.Abs(Math.Sin(t / 30)));
+}
+Plymouth.SetRefreshFunction(refresh_callback);
+
+# mot de passe (disque chiffré)
+fun display_password_callback(prompt, bullets) {
+    s = "";
+    for (i = 0; i < bullets; i++) s += "•";
+    pw.image = Image.Text(prompt + "   " + s, {{rgbf.fg}}, 1, "Sans 12");
+    pw.sprite = Sprite(pw.image);
+    pw.sprite.SetPosition(Window.GetWidth() / 2 - pw.image.GetWidth() / 2, Window.GetHeight() / 2 + 50, 1);
+    pw.sprite.SetOpacity(1);
+}
+Plymouth.SetDisplayPasswordFunction(display_password_callback);
+
+fun display_normal_callback() {
+    if (pw.sprite) pw.sprite.SetOpacity(0);
+}
+Plymouth.SetDisplayNormalFunction(display_normal_callback);

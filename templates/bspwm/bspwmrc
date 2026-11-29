@@ -1,0 +1,81 @@
+#!/bin/sh
+# ─────────────────────────────────────────────────────────────
+#  bspwmrc — généré par ricectl. Ne pas éditer à la main :
+#  lance `ricectl` ou modifie ~/.config/rice-noir/theme.json
+# ─────────────────────────────────────────────────────────────
+
+# clavier (avant sxhkd : il lit la disposition au démarrage)
+{{kb.cmd}}
+
+# raccourcis : lance sxhkd, ou le recharge pour qu'il reprenne la disposition actuelle
+if pgrep -x sxhkd >/dev/null; then
+    pkill -USR1 -x sxhkd
+else
+    sxhkd -c "$HOME/.config/sxhkd/sxhkdrc" &
+fi
+
+bspc monitor -d {{ws.names}}
+
+# ── géométrie ────────────────────────────────────────────────
+bspc config border_width          {{windows.border}}
+bspc config window_gap            {{windows.gap}}
+# remet à zéro les paddings hérités d'une ancienne config
+# (la place de la polybar est réservée automatiquement)
+bspc config top_padding           0
+bspc config bottom_padding        0
+bspc config left_padding          0
+bspc config right_padding         0
+bspc config split_ratio           0.52
+bspc config single_monocle        false
+bspc config automatic_scheme      longest_side
+bspc config initial_polarity      second_child
+# tous les bureaux en mosaïque au démarrage (super + m pour monocle)
+# (passage par monocle obligatoire : bspwm ignore -l tiled si userLayout est déjà tiled)
+for d in $(bspc query -D); do bspc desktop "$d" -l monocle; bspc desktop "$d" -l tiled; done
+bspc config borderless_monocle    true
+bspc config gapless_monocle       true
+bspc config focus_follows_pointer true
+bspc config pointer_modifier      mod4
+bspc config pointer_action1       move
+bspc config pointer_action2       resize_side
+bspc config pointer_action3       resize_corner
+
+# ── couleurs ─────────────────────────────────────────────────
+bspc config normal_border_color   "{{colors.border_inactive}}"
+bspc config active_border_color   "{{colors.border_inactive}}"
+bspc config focused_border_color  "{{colors.border_active}}"
+bspc config presel_feedback_color "{{colors.fg_dim}}"
+
+# ── règles (reset puis ajout, pour pouvoir relancer ce fichier) ─
+bspc rule -r "*"
+bspc rule -a Pavucontrol  state=floating center=on
+bspc rule -a Lxappearance state=floating center=on
+bspc rule -a mpv          state=floating center=on
+bspc rule -a feh          state=floating
+bspc rule -a Polybar      manage=off
+bspc rule -a scratchpad   state=floating sticky=on center=on rectangle=1000x560+0+0
+
+# ── fond : image perso si présente, sinon noir uni ───────────
+WALL="$HOME/.config/rice-noir/wallpaper"
+if [ -f "$WALL" ] && command -v feh >/dev/null; then
+    feh --no-fehbg --bg-fill "$WALL"
+else
+    xsetroot -solid "{{colors.bg}}"
+fi
+xsetroot -cursor_name left_ptr
+
+# ── services ─────────────────────────────────────────────────
+pgrep -x picom >/dev/null || picom -b --config "$HOME/.config/picom/picom.conf"
+pgrep -x dunst >/dev/null || dunst &
+{{cursor.cmd}}
+
+# widget du bureau (horloge)
+pkill -x conky 2>/dev/null
+{{widget.cmd}}
+pgrep -x clipmenud >/dev/null || { command -v clipmenud >/dev/null && clipmenud & }
+{{gtk.gsettings}}
+
+# pas de mise en veille d'écran / verrouillage auto
+pkill -x xss-lock 2>/dev/null
+command -v xset >/dev/null && xset s off -dpms
+"$HOME/.config/polybar/launch.sh" &

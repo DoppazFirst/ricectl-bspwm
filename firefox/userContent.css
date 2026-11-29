@@ -1,0 +1,11 @@
+/* rice-noir — généré par ricectl */
+
+@-moz-document url("about:newtab"), url("about:home"), url("about:blank"), url("about:privatebrowsing") {
+  :root, body {
+    --newtab-background-color: {{colors.bg}} !important;
+    --newtab-background-color-secondary: {{colors.bg_alt}} !important;
+    --newtab-text-primary-color: {{colors.fg}} !important;
+    background-color: {{colors.bg}} !important;
+    color: {{colors.fg}} !important;
+  }
+}

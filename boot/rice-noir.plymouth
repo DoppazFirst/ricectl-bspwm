@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=rice-noir
+Description=Fond noir, un point qui respire
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/rice-noir
+ScriptFile=/usr/share/plymouth/themes/rice-noir/rice-noir.script

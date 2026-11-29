@@ -1,0 +1,19 @@
+// rice-noir — généré par ricectl (supprime cette ligne pour garder tes modifs)
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "small",
+    "color": { "1": "{{ansi.accent}}", "2": "{{ansi.icon}}" },
+    "padding": { "right": 2 }
+  },
+  "display": {
+    "separator": "  ",
+    "color": { "keys": "{{ansi.icon}}", "title": "{{ansi.accent}}", "output": "{{ansi.fg}}" }
+  },
+  "modules": [
+    "title", "separator",
+    "os", "kernel", "uptime", "packages", "wm", "shell", "terminal",
+    "cpu", "memory", "disk",
+    "break", "colors"
+  ]
+}

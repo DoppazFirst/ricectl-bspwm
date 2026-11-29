@@ -1,0 +1,52 @@
+# alacritty — généré par ricectl
+
+[general]
+live_config_reload = true
+
+[window]
+padding = { x = {{terminal.padding}}, y = {{terminal.padding}} }
+decorations = "None"
+opacity = {{term.opacity}}
+dynamic_title = true
+
+[font]
+size = {{font.term_size}}
+normal      = { family = "{{font.family}}", style = "Regular" }
+bold        = { family = "{{font.family}}", style = "Bold" }
+italic      = { family = "{{font.family}}", style = "Italic" }
+
+[cursor]
+style = { shape = "{{term.alacritty_cursor}}", blinking = "{{term.alacritty_blink}}" }
+unfocused_hollow = true
+
+[colors.primary]
+background = "{{colors.bg}}"
+foreground = "{{colors.fg}}"
+
+[colors.cursor]
+text   = "{{colors.bg}}"
+cursor = "{{colors.accent}}"
+
+[colors.selection]
+text       = "{{colors.accent}}"
+background = "{{colors.border_inactive}}"
+
+[colors.normal]
+black   = "{{colors.bg_alt}}"
+red     = "{{term.red}}"
+green   = "{{term.green}}"
+yellow  = "{{term.yellow}}"
+blue    = "{{term.blue}}"
+magenta = "{{term.magenta}}"
+cyan    = "{{term.cyan}}"
+white   = "{{colors.fg}}"
+
+[colors.bright]
+black   = "{{colors.fg_dim}}"
+red     = "{{term.bred}}"
+green   = "{{term.bgreen}}"
+yellow  = "{{term.byellow}}"
+blue    = "{{term.bblue}}"
+magenta = "{{term.bmagenta}}"
+cyan    = "{{term.bcyan}}"
+white   = "{{colors.accent}}"

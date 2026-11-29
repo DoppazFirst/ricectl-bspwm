@@ -1,0 +1,2261 @@
+#!/usr/bin/env python3
+"""
+ricectl — personnalisation du rice « noir » (bspwm + polybar).
+
+  ricectl                       menu interactif
+  ricectl apply [--no-reload]   régénère les configs (+ recharge la session)
+  ricectl preview               aperçu de la barre dans le terminal
+  ricectl get [clé]             affiche le thème ou une valeur
+  ricectl set clé valeur [...]  ex: ricectl set colors.accent "#ff5555" bar.height 32
+  ricectl preset [nom]          applique une palette (sans nom : liste)
+  ricectl modules [zone mods…]  ex: ricectl modules right cpu memory battery
+  ricectl font "Famille" [taille]
+  ricectl wallpaper <image|none>
+  ricectl keys                  liste les raccourcis
+  ricectl keys <action> <combo> ex: ricectl keys terminal "mod + shift + Return"
+  ricectl keys mod alt          touche principale (super / alt / ctrl)
+  ricectl save <nom> | load <nom> | profiles   profils du rice
+  ricectl export [fichier] | import <fichier>  partager / restaurer le rice
+  ricectl prompt on|off         prompt starship aux couleurs dans zsh/bash
+  ricectl boot [restore]        thème de démarrage : plymouth, GRUB, ly (sudo)
+  ricectl wallcolors            palette générée depuis le fond d'écran
+  ricectl spotify               applique le thème à Spotify (spicetify)
+  ricectl browser on|off        couleurs du rice dans Firefox / LibreWolf / Zen…
+  ricectl browser profile <dir> indiquer le profil à la main (about:profiles)
+  ricectl edit                  ouvre theme.json dans $EDITOR puis applique
+  ricectl reset                 revient au thème par défaut
+"""
+import copy
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+XDG_CONFIG = os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config"))
+RICE_DIR = os.path.join(XDG_CONFIG, "rice-noir")
+THEME_PATH = os.path.join(RICE_DIR, "theme.json")
+APPLIED_MARK = os.path.join(RICE_DIR, ".applied")
+WALLPAPER = os.path.join(RICE_DIR, "wallpaper")
+
+# ════════════════════════════════════════════════════════════════════
+#  Thème par défaut
+# ════════════════════════════════════════════════════════════════════
+DEFAULTS = {
+    "colors": {
+        "bg": "#000000",
+        "bg_alt": "#0f0f0f",
+        "fg": "#d8d8d8",
+        "fg_dim": "#4d4d4d",
+        "icon": "#8a8a8a",
+        "accent": "#ffffff",
+        "urgent": "#e06c75",
+        "border_active": "#8a8a8a",
+        "border_inactive": "#161616",
+    },
+    "font": {"family": "JetBrainsMono Nerd Font", "size": 10, "term_size": 11},
+    "corners": {"windows": 8, "bar": 0},
+    "windows": {"gap": 10, "border": 1},
+    "bar": {
+        "position": "top",
+        "height": 28,
+        "floating": False,
+        "margin": 10,
+        "border": 1,
+        "padding": 2,
+        "module_margin": 2,
+        "separator": "",
+        "icons": True,
+        "style": "plain",
+    },
+    "modules": {
+        "left": ["bspwm", "music", "cava"],
+        "center": ["date", "recording"],
+        "right": ["updates", "cpu", "memory", "filesystem", "wlan", "eth", "battery", "control"],
+    },
+    "workspaces": {"count": 5, "style": "numbers", "hide_empty": False},
+    "clock": {"time": "%H:%M", "date": "%a %d %b"},
+    "music": {"max_len": 40, "notify": True},
+    "memory": {"show": "used"},
+    "disk": {"mount": "/", "show": "percent"},
+    "network": {"wlan_label": "%essid%", "eth_label": "%local_ip%"},
+    "battery": {"device": "auto", "adapter": "auto", "low": 15},
+    "effects": {"shadow": False, "fade": True, "backend": "glx"},
+    "apps": {"terminal": "alacritty", "launcher": "rofi -show drun",
+             "browser": "firefox", "files": "thunar"},
+    "browser_theme": {"sync": True, "profile": "auto"},
+    "gtk": {"enabled": True, "icons": "Papirus-Dark"},
+    "weather": {"city": ""},
+    "keyboard": {"layout": "", "variant": ""},
+    "integrations": {"btop": True, "fastfetch": True, "nvim": True, "spotify": True, "discord": True,
+                     "starship": True},
+    "widget": {"enabled": True, "position": "center", "size": 72},
+    "prompt": {"symbol": "❯", "user": False, "host": False, "dir": True, "git": True,
+               "duration": True, "newline": False},
+    "cursor": {"theme": "capitaine-cursors", "size": 24},
+    "terminal": {"padding": 14, "opacity": 100, "cursor": "beam", "blink": True,
+                 "palette": "doux"},
+    "keys": {
+        "mod": "super",
+        "arrows": "desktops",
+        "terminal": "mod + Return",
+        "launcher": "mod + d",
+        "browser": "mod + b",
+        "files": "mod + e",
+        "ricectl": "mod + p",
+        "cheatsheet": "mod + slash",
+        "powermenu": "mod + x",
+        "clipboard": "mod + v",
+        "scratchpad": "mod + grave",
+        "control": "mod + a",
+        "wifi": "mod + w",
+        "bluetooth_menu": "mod + shift + b",
+        "capture": "mod + shift + s",
+        "emoji": "mod + shift + e",
+        "calc": "mod + c",
+        "colorpick": "mod + shift + c",
+        "focus": "mod + z",
+        "close": "mod + q",
+        "kill": "mod + shift + q",
+        "monocle": "mod + m",
+        "fullscreen": "mod + f",
+        "floating": "mod + s",
+        "tiled": "mod + t",
+        "gaps": "mod + g",
+        "last_desktop": "mod + Tab",
+        "reload_keys": "mod + Escape",
+        "restart": "mod + alt + r",
+        "quit": "mod + alt + q",
+        "screenshot_area": "Print",
+        "screenshot_full": "shift + Print",
+    },
+}
+
+# action -> (description, commande). {terminal} {launcher} {browser} {files} {ricectl}
+KEY_ACTIONS = {
+    "terminal": ("ouvrir le terminal", "{terminal}"),
+    "launcher": ("lanceur d'apps", "{launcher}"),
+    "browser": ("navigateur", "{browser}"),
+    "files": ("gestionnaire de fichiers", "{files}"),
+    "ricectl": ("ouvrir ricectl", "{terminal} -e {ricectl}"),
+    "cheatsheet": ("aide-mémoire des raccourcis", "{ricectl} keys | rofi -dmenu -i -p raccourcis"),
+    "powermenu": ("menu éteindre / veille / déco", "~/.config/rofi/powermenu.sh"),
+    "clipboard": ("historique du presse-papier", "CM_LAUNCHER=rofi clipmenu -p presse-papier"),
+    "scratchpad": ("terminal déroulant", "~/.config/bspwm/scratchpad.sh {terminal}"),
+    "control": ("centre de contrôle", "TERMINAL={terminal} ~/.config/rofi/control.sh"),
+    "wifi": ("menu wifi", "~/.config/rofi/wifi.sh"),
+    "bluetooth_menu": ("menu bluetooth", "~/.config/rofi/bluetooth.sh"),
+    "capture": ("menu capture / enregistrement", "~/.config/rofi/capture.sh"),
+    "emoji": ("émojis", "rofi -modi emoji -show emoji"),
+    "calc": ("calculatrice", "rofi -show calc -modi calc -no-show-match -no-sort"),
+    "colorpick": ("pipette (copie la couleur)", "~/.config/rofi/colorpick.sh"),
+    "focus": ("mode focus", "~/.config/bspwm/focus.sh"),
+    "close": ("fermer la fenêtre", "bspc node -c"),
+    "kill": ("tuer la fenêtre", "bspc node -k"),
+    "monocle": ("mosaïque <-> monocle", "bspc desktop -l next"),
+    "fullscreen": ("plein écran", "bspc node -t ~fullscreen"),
+    "floating": ("flottante", "bspc node -t ~floating"),
+    "tiled": ("remettre en mosaïque", "bspc node -t tiled"),
+    "gaps": ("activer/couper les gaps", "~/.config/bspwm/toggle-gaps.sh"),
+    "last_desktop": ("bureau précédent", "bspc desktop -f last"),
+    "reload_keys": ("recharger les raccourcis", "pkill -USR1 -x sxhkd"),
+    "restart": ("redémarrer bspwm", "bspc wm -r"),
+    "quit": ("quitter bspwm", "bspc quit"),
+    "screenshot_area": ("capture zone -> presse-papier",
+                        "maim -s | xclip -selection clipboard -t image/png"),
+    "screenshot_full": ("capture écran -> ~/Images",
+                        "mkdir -p ~/Images && maim ~/Images/$(date +%F_%H-%M-%S).png"),
+}
+# raccourcis fixes (navigation) pour détecter les conflits
+FIXED_KEYS = (
+    [f"mod + {k}" for k in "hjkl"] + [f"mod + shift + {k}" for k in "hjkl"]
+    + [f"mod + ctrl + {k}" for k in "hjkl"] + [f"mod + alt + {k}" for k in "hjkl"]
+    + [f"mod + alt + shift + {k}" for k in "hjkl"]
+    + [f"mod + {k}" for k in ("Left", "Down", "Up", "Right", "comma", "period")]
+    + [f"mod + shift + {k}" for k in ("Left", "Down", "Up", "Right")]
+    + [f"mod + {k}" for k in "1234567890"] + [f"mod + shift + {k}" for k in "1234567890"]
+    + ["mod + ctrl + space"]
+)
+MODIFIERS = ("super", "alt", "ctrl", "shift", "mod", "hyper", "mode_switch")
+
+# palettes ANSI du terminal (normal, bright) : rouge vert jaune bleu magenta cyan
+TERM_PALETTES = {
+    "doux": (["urgent", "#8ea37d", "#c8b27a", "#7f95ad", "#a98fa8", "#85a7a5"],
+             ["urgent", "#a5ba93", "#dcc690", "#97abc2", "#bea5bd", "#9bbcba"]),
+    "mono": (["#9a9a9a", "#b0b0b0", "#c4c4c4", "#8a8a8a", "#a4a4a4", "#bababa"],
+             ["#b4b4b4", "#c8c8c8", "#dadada", "#a2a2a2", "#bcbcbc", "#d0d0d0"]),
+    "vif": (["#ff5f6d", "#7ee787", "#f2cc60", "#6cb6ff", "#d2a8ff", "#56d4dd"],
+            ["#ff8a93", "#a5f0ab", "#f7dc8a", "#99ccff", "#e2c5ff", "#87e3e9"]),
+    "accent": (["urgent", "accent", "accent", "icon", "icon", "accent"],
+               ["urgent", "accent", "accent", "accent", "accent", "accent"]),
+}
+WIDGET_POS = {  # position -> (alignement conky, gap_x, gap_y)
+    "center": ("middle_middle", 0, 0),
+    "top": ("top_middle", 0, 90),
+    "bottom": ("bottom_middle", 0, 80),
+    "top_left": ("top_left", 60, 90),
+    "top_right": ("top_right", 60, 90),
+    "bottom_left": ("bottom_left", 60, 80),
+    "bottom_right": ("bottom_right", 60, 80),
+}
+TERM_COLOR_NAMES = ("red", "green", "yellow", "blue", "magenta", "cyan")
+PROFILES_DIR = os.path.join(RICE_DIR, "profiles")
+
+COLOR_HELP = {
+    "bg": "fond (barre, terminal, bureau)",
+    "bg_alt": "fond secondaire (bureau actif, champs)",
+    "fg": "texte",
+    "fg_dim": "texte éteint (bureaux vides…)",
+    "icon": "icônes de la barre",
+    "accent": "accent (bureau actif, heure)",
+    "urgent": "alertes (batterie faible, urgent)",
+    "border_active": "bordure fenêtre active",
+    "border_inactive": "bordure inactive / bord barre",
+}
+
+PRESETS = {
+    "noir": dict(DEFAULTS["colors"]),
+    "graphite": {
+        "bg": "#0a0a0a", "bg_alt": "#1a1a1a", "fg": "#c8c8c8", "fg_dim": "#555555",
+        "icon": "#9a9a9a", "accent": "#eeeeee", "urgent": "#d47070",
+        "border_active": "#6a6a6a", "border_inactive": "#1e1e1e",
+    },
+    "noir-rouge": {
+        "bg": "#000000", "bg_alt": "#120707", "fg": "#d8d8d8", "fg_dim": "#4d4d4d",
+        "icon": "#c75050", "accent": "#ff5f5f", "urgent": "#ff2e2e",
+        "border_active": "#c75050", "border_inactive": "#161616",
+    },
+    "noir-ambre": {
+        "bg": "#000000", "bg_alt": "#110d05", "fg": "#d9d2c5", "fg_dim": "#4f4a40",
+        "icon": "#c9a25e", "accent": "#f0c070", "urgent": "#e06c75",
+        "border_active": "#c9a25e", "border_inactive": "#16140f",
+    },
+    "noir-bleu": {
+        "bg": "#000000", "bg_alt": "#070b12", "fg": "#d0d6de", "fg_dim": "#465060",
+        "icon": "#7f9cc4", "accent": "#a8c8ff", "urgent": "#e06c75",
+        "border_active": "#7f9cc4", "border_inactive": "#11151c",
+    },
+    "noir-vert": {
+        "bg": "#000000", "bg_alt": "#07100a", "fg": "#d2dcd4", "fg_dim": "#465448",
+        "icon": "#7fae8a", "accent": "#a6e3b4", "urgent": "#e06c75",
+        "border_active": "#7fae8a", "border_inactive": "#111813",
+    },
+    "blanc-sur-noir": {
+        "bg": "#000000", "bg_alt": "#000000", "fg": "#ffffff", "fg_dim": "#444444",
+        "icon": "#ffffff", "accent": "#ffffff", "urgent": "#ff4444",
+        "border_active": "#ffffff", "border_inactive": "#000000",
+    },
+}
+
+MODULES = {
+    "bspwm": "bureaux",
+    "music": "musique en cours",
+    "date": "heure / date",
+    "cpu": "utilisation cpu",
+    "memory": "ram utilisée",
+    "filesystem": "utilisation disque",
+    "wlan": "wifi",
+    "eth": "ethernet",
+    "battery": "batterie",
+    "volume": "volume (extra)",
+    "xwindow": "titre fenêtre (extra)",
+    "temperature": "température cpu (extra)",
+    "updates": "mises à jour arch en attente",
+    "bluetooth": "bluetooth (masqué sans adaptateur)",
+    "weather": "météo (wttr.in)",
+    "cava": "visualiseur audio (masqué si silence)",
+    "recording": "indicateur d'enregistrement d'écran",
+    "control": "bouton centre de contrôle",
+}
+ZONES = ("left", "center", "right")
+ZONE_FR = {"left": "gauche", "center": "centre", "right": "droite"}
+ZONE_ALIAS = {"g": "left", "gauche": "left", "l": "left", "left": "left",
+              "c": "center", "centre": "center", "center": "center",
+              "d": "right", "droite": "right", "r": "right", "right": "right"}
+
+WS_STYLES = ("numbers", "roman", "dots", "icons")
+ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+
+# Glyphes Nerd Font (v3)
+NERD = {
+    "cpu": " ", "memory": "\U000f035b ", "disk": " ",
+    "wifi": " ", "wifi_off": "\U000f05aa", "eth": "\U000f0200 ",
+    "charging": " ", "full": " ",
+    "ramp": ["", "", "", "", ""],
+    "play": "", "pause": "", "clock": " ",
+    "volume": " ", "muted": " muet", "temp": " ",
+    "launcher": "",
+    "updates": "\uf019 ", "bluetooth": "\uf293 ", "control": "\uf1de",
+    "ws": ["", "", "", "", "",
+           "", "", "", "", ""],
+}
+TEXT = {
+    "cpu": "cpu ", "memory": "ram ", "disk": "disk ",
+    "wifi": "wifi ", "wifi_off": "wifi off", "eth": "eth ",
+    "charging": "chr ", "full": "bat ",
+    "ramp": ["bat"] * 5,
+    "play": ">", "pause": "||", "clock": "",
+    "volume": "vol ", "muted": "muet", "temp": "tmp ",
+    "launcher": ">",
+    "updates": "maj ", "bluetooth": "bt ", "control": "[≡]",
+    "ws": [str(i) for i in range(1, 11)],
+}
+
+EXEC_FILES = {"bspwm/bspwmrc", "polybar/launch.sh", "polybar/scripts/music.sh"}
+
+# ════════════════════════════════════════════════════════════════════
+#  Petits outils
+# ════════════════════════════════════════════════════════════════════
+TTY = sys.stdout.isatty()
+HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
+
+
+def c(code, s):
+    return f"\033[{code}m{s}\033[0m" if TTY else s
+
+
+def rgb(hx):
+    hx = hx.lstrip("#")[:6]
+    return tuple(int(hx[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def swatch(hx, w=2):
+    if not TTY or not HEX_RE.match(hx):
+        return ""
+    r, g, b = rgb(hx)
+    return f"\033[48;2;{r};{g};{b}m{' ' * w}\033[0m"
+
+
+def info(msg):
+    print(c("2", "  · ") + msg)
+
+
+def ok(msg):
+    print(c("32", "  ✓ ") + msg)
+
+
+def warn(msg):
+    print(c("33", "  ! ") + msg, file=sys.stderr)
+
+
+def die(msg):
+    print(c("31", "  ✗ ") + msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def deep_merge(base, over):
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def data_dir():
+    cands = [os.environ.get("RICE_NOIR_HOME"),
+             os.path.dirname(os.path.realpath(__file__)),
+             os.path.join(HOME, ".local", "share", "rice-noir")]
+    for d in cands:
+        if d and os.path.isdir(os.path.join(d, "templates")):
+            return d
+    die("templates introuvables (attendus dans ~/.local/share/rice-noir). Relance install.sh.")
+
+
+def ricectl_path():
+    p = os.path.join(HOME, ".local", "bin", "ricectl")
+    return p if os.path.exists(p) else os.path.realpath(__file__)
+
+
+# ════════════════════════════════════════════════════════════════════
+#  Thème : chargement / validation / sauvegarde
+# ════════════════════════════════════════════════════════════════════
+def load_theme():
+    user = {}
+    if os.path.exists(THEME_PATH):
+        try:
+            with open(THEME_PATH) as f:
+                user = json.load(f)
+        except json.JSONDecodeError as e:
+            die(f"{THEME_PATH} invalide : {e}")
+    user.pop("lock", None)
+    if isinstance(user.get("keys"), dict):
+        user["keys"].pop("lock", None)
+    return deep_merge(DEFAULTS, user)
+
+
+def save_theme(t):
+    errs = validate(t)
+    if errs:
+        for e in errs:
+            warn(e)
+        die("thème non sauvegardé.")
+    os.makedirs(RICE_DIR, exist_ok=True)
+    tmp = THEME_PATH + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(t, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    os.replace(tmp, THEME_PATH)
+
+
+def validate(t):
+    e = []
+
+    def isint(path, lo, hi):
+        v = get_key(t, path)
+        if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
+            e.append(f"{path} doit être un entier entre {lo} et {hi} (reçu {v!r})")
+
+    def isbool(path):
+        if not isinstance(get_key(t, path), bool):
+            e.append(f"{path} doit être true/false")
+
+    def isenum(path, choices):
+        if get_key(t, path) not in choices:
+            e.append(f"{path} doit être parmi : {', '.join(choices)}")
+
+    def isstr(path, allow_empty=False):
+        v = get_key(t, path)
+        if not isinstance(v, str) or (not allow_empty and not v.strip()):
+            e.append(f"{path} doit être un texte{'' if allow_empty else ' non vide'}")
+
+    for k in DEFAULTS["colors"]:
+        v = t["colors"].get(k)
+        if not isinstance(v, str) or not HEX_RE.match(v):
+            e.append(f"colors.{k} doit être une couleur #rrggbb (reçu {v!r})")
+    isstr("font.family")
+    isint("font.size", 5, 40)
+    isint("font.term_size", 5, 40)
+    isint("corners.windows", 0, 40)
+    isint("corners.bar", 0, 40)
+    isint("windows.gap", 0, 100)
+    isint("windows.border", 0, 20)
+    isenum("bar.position", ("top", "bottom"))
+    isint("bar.height", 14, 80)
+    isbool("bar.floating")
+    isint("bar.margin", 0, 100)
+    isint("bar.border", 0, 10)
+    isint("bar.padding", 0, 10)
+    isint("bar.module_margin", 0, 10)
+    isstr("bar.separator", allow_empty=True)
+    isbool("bar.icons")
+    seen = set()
+    for z in ZONES:
+        lst = t["modules"].get(z)
+        if not isinstance(lst, list):
+            e.append(f"modules.{z} doit être une liste")
+            continue
+        for m in lst:
+            if m not in MODULES:
+                e.append(f"module inconnu : {m!r} (dispo : {', '.join(MODULES)})")
+            elif m in seen:
+                e.append(f"module {m!r} présent deux fois")
+            seen.add(m)
+    isint("workspaces.count", 1, 10)
+    isenum("workspaces.style", WS_STYLES)
+    isbool("workspaces.hide_empty")
+    isstr("clock.time")
+    isstr("clock.date", allow_empty=True)
+    isint("music.max_len", 5, 200)
+    isenum("memory.show", ("used", "used_total", "percent"))
+    isenum("disk.show", ("percent", "used", "used_total"))
+    isstr("disk.mount")
+    isstr("network.wlan_label")
+    isstr("network.eth_label")
+    isstr("battery.device")
+    isstr("battery.adapter")
+    isint("battery.low", 1, 90)
+    isbool("effects.shadow")
+    isbool("effects.fade")
+    isenum("effects.backend", ("glx", "xrender"))
+    for k in ("terminal", "launcher", "browser", "files"):
+        isstr(f"apps.{k}")
+    isint("terminal.padding", 0, 60)
+    isint("terminal.opacity", 10, 100)
+    isenum("terminal.cursor", ("block", "beam", "underline"))
+    isbool("terminal.blink")
+    isenum("terminal.palette", tuple(TERM_PALETTES))
+    isenum("keys.mod", ("super", "alt", "ctrl", "hyper"))
+    isenum("keys.arrows", ("desktops", "focus"))
+    isbool("browser_theme.sync")
+    isbool("gtk.enabled")
+    isbool("music.notify")
+    isbool("widget.enabled")
+    v = t["prompt"].get("symbol")
+    if not isinstance(v, str) or not v or "\'\'\'" in v or "\n" in v:
+        e.append("prompt.symbol doit être un texte sur une ligne (ex : >, $, λ, ❯)")
+    for k in ("user", "host", "dir", "git", "duration", "newline"):
+        isbool(f"prompt.{k}")
+    isenum("widget.position", tuple(WIDGET_POS))
+    isint("widget.size", 20, 200)
+    isstr("cursor.theme")
+    isint("cursor.size", 12, 96)
+    isenum("bar.style", ("plain", "islands"))
+    if not isinstance(t["weather"].get("city"), str):
+        e.append("weather.city doit être un texte (vide = auto)")
+    for k in ("layout", "variant"):
+        v = t["keyboard"].get(k)
+        if not isinstance(v, str) or not re.match(r"^[\w,-]*$", v):
+            e.append(f"keyboard.{k} invalide (ex : fr, us, be — variante : azerty, oss, …)")
+    for k in DEFAULTS["integrations"]:
+        isbool(f"integrations.{k}")
+    isstr("gtk.icons")
+    e += key_problems(t)
+    return e
+
+
+def norm_key(s):
+    """'Super+Shift+return' -> 'super + shift + return' (keysym gardé tel quel)."""
+    parts = [p.strip() for p in s.split("+") if p.strip()]
+    return " + ".join(p.lower() if p.lower() in MODIFIERS else p for p in parts)
+
+
+def key_problems(t):
+    e = []
+    seen = {}
+    fixed = {key_combo(t, k) for k in FIXED_KEYS}
+    for action, combo in t["keys"].items():
+        if action in ("mod", "arrows"):
+            continue
+        if action not in KEY_ACTIONS:
+            e.append(f"keys.{action} : action inconnue")
+            continue
+        if not isinstance(combo, str) or not combo.strip():
+            e.append(f"keys.{action} doit être un raccourci (ou \"none\")")
+            continue
+        if combo == "none":
+            continue
+        n = key_combo(t, combo)
+        parts = n.split(" + ")
+        if parts[-1].lower() in MODIFIERS:
+            e.append(f"keys.{action} : il manque la touche après les modificateurs ({combo!r})")
+        if not re.match(r"^[\w+ ]+$", n):
+            e.append(f"keys.{action} : caractères invalides ({combo!r})")
+        if n in fixed:
+            e.append(f"keys.{action} : {combo!r} est déjà pris par la navigation")
+        if n in seen:
+            e.append(f"keys.{action} : {combo!r} est déjà utilisé par {seen[n]}")
+        seen[n] = action
+    return e
+
+
+def get_key(t, path):
+    cur = t
+    for p in path.split("."):
+        if not isinstance(cur, dict) or p not in cur:
+            return None
+        cur = cur[p]
+    return cur
+
+
+def set_key(t, path, value):
+    parts = path.split(".")
+    if get_key(DEFAULTS, path) is None and get_key(t, path) is None:
+        die(f"clé inconnue : {path}")
+    cur = t
+    for p in parts[:-1]:
+        cur = cur.setdefault(p, {})
+    cur[parts[-1]] = value
+
+
+def parse_value(raw, path):
+    ref = get_key(DEFAULTS, path)
+    if isinstance(ref, bool):
+        low = raw.lower()
+        if low in ("true", "on", "oui", "yes", "1", "o", "y"):
+            return True
+        if low in ("false", "off", "non", "no", "0", "n"):
+            return False
+        die(f"{path} attend true/false")
+    if isinstance(ref, int):
+        try:
+            return int(raw)
+        except ValueError:
+            die(f"{path} attend un nombre")
+    if isinstance(ref, list):
+        return raw.replace(",", " ").split()
+    return raw
+
+
+# ════════════════════════════════════════════════════════════════════
+#  Matériel
+# ════════════════════════════════════════════════════════════════════
+PS = "/sys/class/power_supply"
+
+
+def detect_battery():
+    if not os.path.isdir(PS):
+        return None, None
+    bat = ac = None
+    for name in sorted(os.listdir(PS)):
+        try:
+            with open(os.path.join(PS, name, "type")) as f:
+                typ = f.read().strip()
+        except OSError:
+            continue
+        if typ == "Battery" and bat is None and name.upper().startswith("BAT"):
+            bat = name
+        elif typ == "Mains" and ac is None:
+            ac = name
+    return bat, ac
+
+
+# ════════════════════════════════════════════════════════════════════
+#  Rendu
+# ════════════════════════════════════════════════════════════════════
+def flatten(d, prefix=""):
+    out = {}
+    for k, v in d.items():
+        key = f"{prefix}{k}"
+        if isinstance(v, dict):
+            out.update(flatten(v, key + "."))
+        elif isinstance(v, bool):
+            out[key] = "true" if v else "false"
+        elif isinstance(v, list):
+            out[key] = " ".join(map(str, v))
+        else:
+            out[key] = str(v)
+    return out
+
+
+def build_context(t):
+    warnings = []
+    ctx = flatten(t)
+    ic = NERD if t["bar"]["icons"] else TEXT
+    for k, v in ic.items():
+        if isinstance(v, str):
+            ctx[f"icon.{k}"] = v
+
+    b = t["bar"]
+    m = b["margin"] if b["floating"] else 0
+    ctx["bar.width"] = f"100%:-{2 * m}" if m else "100%"
+    ctx["bar.offset_x"] = str(m)
+    ctx["bar.offset_y"] = str(m)
+    ctx["bar.bottom"] = "true" if b["position"] == "bottom" else "false"
+    if b["floating"] and b["style"] == "islands":
+        ctx["bar.border_block"] = "border-size     = 0"
+    elif b["floating"]:
+        ctx["bar.border_block"] = f"border-size     = {b['border']}"
+    elif b["position"] == "top":
+        ctx["bar.border_block"] = f"border-bottom-size = {b['border']}"
+    else:
+        ctx["bar.border_block"] = f"border-top-size = {b['border']}"
+    sep = b["separator"]
+    ctx["bar.separator_q"] = f'"{sep}"' if sep else ""
+    ctx["font.offset"] = str(max(1, round(b["height"] * 0.07)))
+
+    # modules (batterie retirée si pas de batterie)
+    bat, ac = detect_battery()
+    dev = t["battery"]["device"] if t["battery"]["device"] != "auto" else bat
+    adp = t["battery"]["adapter"] if t["battery"]["adapter"] != "auto" else ac
+    mods = {z: list(t["modules"][z]) for z in ZONES}
+    if dev is None and any("battery" in mods[z] for z in ZONES):
+        warnings.append("aucune batterie détectée : module battery masqué (PC fixe ?)")
+        for z in ZONES:
+            mods[z] = [x for x in mods[z] if x != "battery"]
+    ctx["battery.dev"] = dev or "BAT0"
+    ctx["battery.ac"] = adp or "AC"
+    ctx["battery.ramp_block"] = "\n".join(
+        f'ramp-capacity-{i} = "{g}"' for i, g in enumerate(ic["ramp"]))
+    for z in ZONES:
+        ctx[f"bar.modules_{z}"] = " ".join(mods[z])
+
+    # bureaux
+    w = t["workspaces"]
+    n = w["count"]
+    ctx["ws.names"] = " ".join(str(i) for i in range(1, n + 1))
+    style = w["style"]
+    icons_block = ""
+    if style == "numbers":
+        lf = lo = lu = le = "%name%"
+    elif style in ("roman", "icons"):
+        src = ROMAN if style == "roman" else ic["ws"]
+        icons_block = "\n".join(f'ws-icon-{i} = "{i + 1};{src[i]}"' for i in range(n))
+        icons_block += '\nws-icon-default = "•"'
+        lf = lo = lu = le = "%icon%"
+    else:  # dots
+        lf, lo, lu, le = "●", "●", "●", "○"
+    if w["hide_empty"]:
+        le = ""
+    q = lambda s: f'"{s}"' if s else ""
+    ctx["ws.icons_block"] = icons_block
+    ctx["ws.label_focused"] = q(lf)
+    ctx["ws.label_occupied"] = q(lo)
+    ctx["ws.label_urgent"] = q(lu)
+    ctx["ws.label_empty"] = q(le)
+
+    # horloge
+    ctx["clock.label"] = "%date%  %time%" if t["clock"]["date"] else "%time%"
+
+    ctx["mod.memory_label"] = {
+        "used": "%gb_used%", "used_total": "%gb_used%/%gb_total%",
+        "percent": "%percentage_used%%"}[t["memory"]["show"]]
+    ctx["mod.disk_label"] = {
+        "percent": "%percentage_used%%", "used": "%used%",
+        "used_total": "%used%/%total%"}[t["disk"]["show"]]
+
+    # notifications : sous/au-dessus de la barre
+    off_y = b["height"] + m + t["windows"]["gap"]
+    ctx["notify.origin"] = "top-right" if b["position"] == "top" else "bottom-right"
+    ctx["notify.offset"] = f"{max(t['windows']['gap'], 8)}x{off_y}"
+
+    ctx["paths.ricectl"] = ricectl_path()
+
+    # terminal (alacritty + kitty)
+    tm = t["terminal"]
+    ctx["term.opacity"] = f"{tm['opacity'] / 100:.2f}"
+    ctx["term.padding_pt"] = str(round(tm["padding"] * 0.75))
+    ctx["term.alacritty_cursor"] = {"block": "Block", "beam": "Beam", "underline": "Underline"}[tm["cursor"]]
+    ctx["term.alacritty_blink"] = "On" if tm["blink"] else "Off"
+    ctx["term.kitty_blink"] = "-1" if tm["blink"] else "0"
+    normal, bright = TERM_PALETTES[tm["palette"]]
+    resolve = lambda v: t["colors"][v] if v in t["colors"] else v
+    for name, nv, bv in zip(TERM_COLOR_NAMES, normal, bright):
+        ctx[f"term.{name}"] = resolve(nv)
+        ctx[f"term.b{name}"] = resolve(bv)
+
+    # raccourcis
+    ctx["keys.block"] = keys_block(t)
+    ctx["pop"] = "~/.config/polybar/scripts/popup.sh"
+    pr = t["prompt"]
+    parts = [("$username" if pr["user"] else ""), ("$hostname" if pr["host"] else ""),
+             ("$directory" if pr["dir"] else ""), ("$git_branch$git_status" if pr["git"] else ""),
+             ("$cmd_duration" if pr["duration"] else "")]
+    head = "".join(parts)
+    ctx["prompt.format"] = head + ("$line_break" if head and pr["newline"] else "") + "$character"
+    ctx["prompt.symbol_esc"] = re.sub(r"([\[\]()$\\])", r"\\\1", pr["symbol"])
+    ctx["music.notify_n"] = "1" if t["music"]["notify"] else "0"
+    wd = t["widget"]
+    al, gx, gy = WIDGET_POS[wd["position"]]
+    ctx["widget.alignment"], ctx["widget.gap_x"], ctx["widget.gap_y"] = al, str(gx), str(gy)
+    ctx["widget.cmd"] = ('command -v conky >/dev/null && conky -d -q -c "$HOME/.config/conky/conky.conf"'
+                         if wd["enabled"] else "# widget désactivé (ricectl > extras)")
+    cu = t["cursor"]
+    ctx["cursor.cmd"] = (f"command -v xrdb >/dev/null && printf 'Xcursor.theme: {cu['theme']}\\nXcursor.size: {cu['size']}\\n' | xrdb -merge\n"
+                         f"command -v gsettings >/dev/null && gsettings set org.gnome.desktop.interface cursor-theme '{cu['theme']}' 2>/dev/null")
+    for k, v in t["colors"].items():
+        ctx[f"rgbf.{k}"] = ", ".join(f"{x / 255:.3f}" for x in rgb(v))
+    isl = b["style"] == "islands"
+    ctx["bar.island_bg"] = t["colors"]["bg_alt"]
+    ctx["bar.background"] = "#00000000" if isl and b["floating"] else "${colors.bg}"
+    if isl:
+        fmts = ["format", "format-connected", "format-disconnected", "format-mounted",
+                "format-charging", "format-discharging", "format-full", "format-low",
+                "format-volume", "format-muted", "format-warn"]
+        ctx["bar.base_block"] = "\n".join(f"{f}-background = ${{colors.island}}\n{f}-padding = 2"
+                                          for f in fmts)
+    else:
+        ctx["bar.base_block"] = "format-padding = 0"
+    ctx["ws.focused_bg"] = "${colors.border}" if isl else "${colors.bg_alt}"
+    ctx["weather.city_q"] = t["weather"]["city"].strip().replace(" ", "+")
+    kb = t["keyboard"]
+    if kb["layout"]:
+        ctx["kb.cmd"] = f"setxkbmap -layout {kb['layout']}" + (f" -variant {kb['variant']}" if kb["variant"] else "")
+    else:
+        ctx["kb.cmd"] = "# disposition clavier : non gérée (ricectl > extras)"
+    for k, v in t["colors"].items():
+        r_, g_, b_ = rgb(v)
+        ctx[f"ansi.{k}"] = f"38;2;{r_};{g_};{b_}"
+
+    # couleurs sans # (i3lock-color : rrggbbaa)
+    for k, v in t["colors"].items():
+        h = v.lstrip("#")
+        ctx[f"c.{k}"] = (h + "ff") if len(h) == 6 else h
+        ctx[f"c.{k}_6"] = h[:6]
+    g = t["gtk"]
+    ctx["gtk.gsettings"] = (
+        "command -v gsettings >/dev/null && {\n"
+        "    gsettings set org.gnome.desktop.interface color-scheme prefer-dark\n"
+        "    gsettings set org.gnome.desktop.interface gtk-theme adw-gtk3-dark\n"
+        f"    gsettings set org.gnome.desktop.interface icon-theme '{g['icons']}'\n"
+        f"    gsettings set org.gnome.desktop.interface font-name '{t['font']['family']} {t['font']['size']}'\n"
+        "} 2>/dev/null" if g["enabled"] else "")
+    m = t["keys"]["mod"]
+    if t["keys"]["arrows"] == "desktops":
+        ctx["keys.arrows_block"] = (
+            f"# flèches gauche/droite : bureau précédent/suivant (+shift : y envoyer la fenêtre)\n"
+            f"{m} + {{Left,Right}}\n\tbspc desktop -f {{prev,next}}.local\n\n"
+            f"{m} + shift + {{Left,Right}}\n\tbspc node -d {{prev,next}}.local --follow\n\n"
+            f"# flèches haut/bas : focus fenêtre (+shift : déplacer)\n"
+            f"{m} + {{_,shift + }}{{Up,Down}}\n\tbspc node -{{f,s}} {{north,south}}\n")
+    else:
+        ctx["keys.arrows_block"] = (
+            f"{m} + {{_,shift + }}{{Left,Down,Up,Right}}\n"
+            f"\tbspc node -{{f,s}} {{west,south,north,east}}\n")
+    return ctx, warnings
+
+
+def key_combo(t, combo):
+    if combo == "none":
+        return None
+    mod = t["keys"].get("mod", "super")
+    return " + ".join(mod if p == "mod" else p for p in norm_key(combo).split(" + "))
+
+
+def keys_block(t):
+    fmt = {k: t["apps"][k] for k in ("terminal", "launcher", "browser", "files")}
+    fmt["ricectl"] = ricectl_path()
+    out = []
+    for action, (desc, cmd) in KEY_ACTIONS.items():
+        combo = key_combo(t, t["keys"].get(action, "none"))
+        if not combo:
+            continue
+        out.append(f"# {desc}\n{combo}\n\t{cmd.format(**fmt)}\n")
+    return "\n".join(out)
+
+
+TPL_RE = re.compile(r"\{\{\s*([\w.]+)\s*\}\}")
+
+
+def render_text(text, ctx, name):
+    def sub(mo):
+        k = mo.group(1)
+        if k not in ctx:
+            die(f"{name} : variable inconnue {{{{{k}}}}}")
+        return ctx[k]
+    return TPL_RE.sub(sub, text)
+
+
+def write_file(dest, content, executable):
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    tmp = dest + ".ricectl-tmp"
+    with open(tmp, "w") as f:
+        f.write(content)
+    os.chmod(tmp, 0o755 if executable else 0o644)
+    os.replace(tmp, dest)
+
+
+def apply(t, reload=True, quiet=False):
+    errs = validate(t)
+    if errs:
+        for e in errs:
+            warn(e)
+        die("thème invalide, rien n'a été écrit.")
+    root = data_dir()
+    ctx, warnings = build_context(t)
+    for w in warnings:
+        warn(w)
+    count = 0
+    for kind in ("templates", "files"):
+        base = os.path.join(root, kind)
+        for dp, _, fns in os.walk(base):
+            for fn in fns:
+                src = os.path.join(dp, fn)
+                rel = os.path.relpath(src, base)
+                if rel.startswith("gtk-") and not t["gtk"]["enabled"]:
+                    continue
+                with open(src, encoding="utf-8") as f:
+                    text = f.read()
+                if kind == "templates":
+                    text = render_text(text, ctx, rel)
+                write_file(os.path.join(XDG_CONFIG, rel), text,
+                           rel in EXEC_FILES or rel.endswith(".sh"))
+                count += 1
+    if t["browser_theme"]["sync"]:
+        sync_browser(root, ctx, quiet)
+    sync_apps(t, root, ctx, quiet)
+    os.makedirs(RICE_DIR, exist_ok=True)
+    with open(APPLIED_MARK, "w") as f:
+        f.write(json.dumps(t, sort_keys=True))
+    if not quiet:
+        ok(f"{count} fichiers générés dans {XDG_CONFIG}")
+    if reload:
+        reload_session(quiet)
+
+
+# ── navigateur (Firefox / LibreWolf) ────────────────────────────────
+MARK = "rice-noir"
+USERJS_PREFS = [
+    ('toolkit.legacyUserProfileCustomizations.stylesheets', 'true'),
+    ('ui.systemUsesDarkTheme', '1'),
+    ('browser.theme.content-theme', '0'),
+    ('browser.theme.toolbar-theme', '0'),
+    ('layout.css.prefers-color-scheme.content-override', '0'),
+    ('browser.newtabpage.activity-stream.newtabWallpapers.enabled', 'false'),
+]
+
+
+def browser_profiles():
+    import configparser
+    found = []
+    manual = load_theme()["browser_theme"].get("profile", "auto")
+    if manual != "auto":
+        p = os.path.expanduser(manual)
+        return [p] if os.path.isdir(p) else []
+    flat = os.path.join(HOME, ".var", "app")
+    for base in (os.path.join(XDG_CONFIG, "mozilla", "firefox"),   # Firefox récent (XDG)
+                 os.path.join(HOME, ".mozilla", "firefox"),
+                 os.path.join(HOME, ".librewolf"),
+                 os.path.join(XDG_CONFIG, "librewolf", "librewolf"),
+                 os.path.join(HOME, ".zen"),
+                 os.path.join(HOME, ".floorp"),
+                 os.path.join(HOME, ".waterfox"),
+                 os.path.join(flat, "org.mozilla.firefox", ".mozilla", "firefox"),
+                 os.path.join(flat, "org.mozilla.firefox", "config", "mozilla", "firefox"),
+                 os.path.join(flat, "io.gitlab.librewolf-community", ".librewolf"),
+                 os.path.join(flat, "app.zen_browser.zen", ".zen")):
+        ini = os.path.join(base, "profiles.ini")
+        if not os.path.exists(ini):
+            continue
+        cp = configparser.RawConfigParser()
+        cp.optionxform = str
+        try:
+            cp.read(ini)
+        except configparser.Error:
+            continue
+        paths = []
+        for s in cp.sections():  # profils par défaut des installations
+            if s.startswith("Install") and cp.has_option(s, "Default"):
+                paths.append(os.path.join(base, cp.get(s, "Default")))
+        if not paths:
+            for s in cp.sections():
+                if s.startswith("Profile") and cp.has_option(s, "Path"):
+                    p = cp.get(s, "Path")
+                    rel = cp.get(s, "IsRelative", fallback="1") == "1"
+                    paths.append(os.path.join(base, p) if rel else p)
+        found += [p for p in paths if os.path.isdir(p)]
+    return list(dict.fromkeys(found))
+
+
+def sync_browser(root, ctx, quiet=False):
+    src = os.path.join(root, "firefox")
+    if not os.path.isdir(src):
+        return
+    profiles = browser_profiles()
+    if not profiles:
+        if not quiet:
+            info("navigateur : aucun profil trouvé. Ouvre about:profiles dans ton navigateur, copie le "
+                 "« Dossier racine » du profil utilisé, puis : ricectl browser profile <dossier>")
+        return
+    for prof in profiles:
+        chrome = os.path.join(prof, "chrome")
+        os.makedirs(chrome, exist_ok=True)
+        for fn in ("userChrome.css", "userContent.css"):
+            dest = os.path.join(chrome, fn)
+            if os.path.exists(dest):
+                with open(dest, encoding="utf-8", errors="replace") as f:
+                    if MARK not in f.read(300):
+                        bak = dest + ".avant-rice-noir"
+                        if not os.path.exists(bak):
+                            shutil.copyfile(dest, bak)
+            with open(os.path.join(src, fn), encoding="utf-8") as f:
+                write_file(dest, render_text(f.read(), ctx, fn), False)
+        # user.js : bloc entre marqueurs, le reste du fichier est conservé
+        ujs = os.path.join(prof, "user.js")
+        old = open(ujs, encoding="utf-8").read() if os.path.exists(ujs) else ""
+        old = re.sub(rf"// {MARK} début.*?// {MARK} fin\n?", "", old, flags=re.S)
+        block = f"// {MARK} début\n" + "".join(
+            f'user_pref("{k}", {v});\n' for k, v in USERJS_PREFS) + f"// {MARK} fin\n"
+        write_file(ujs, old.rstrip("\n") + ("\n\n" if old.strip() else "") + block, False)
+    if not quiet:
+        ok(f"navigateur synchronisé ({len(profiles)} profil(s)) — redémarre Firefox pour voir")
+
+
+def unsync_browser():
+    for prof in browser_profiles():
+        for fn in ("userChrome.css", "userContent.css"):
+            dest = os.path.join(prof, "chrome", fn)
+            bak = dest + ".avant-rice-noir"
+            if os.path.exists(bak):
+                os.replace(bak, dest)
+            elif os.path.exists(dest) and MARK in open(dest, encoding="utf-8").read(300):
+                os.remove(dest)
+        ujs = os.path.join(prof, "user.js")
+        if os.path.exists(ujs):
+            s = re.sub(rf"\n*// {MARK} début.*?// {MARK} fin\n?", "\n", open(ujs).read(), flags=re.S)
+            write_file(ujs, s.strip() + "\n" if s.strip() else "", False)
+    ok("thème navigateur retiré (redémarre Firefox)")
+
+
+# ── apps : btop, fastfetch, neovim, spotify, discord ────────────────
+def _render_app(root, name, ctx):
+    with open(os.path.join(root, "apps", name), encoding="utf-8") as f:
+        return render_text(f.read(), ctx, name)
+
+
+def sync_apps(t, root, ctx, quiet=False):
+    if not os.path.isdir(os.path.join(root, "apps")):
+        return
+    it = t["integrations"]
+    done = []
+    if it["btop"]:
+        write_file(os.path.join(XDG_CONFIG, "btop", "themes", "rice-noir.theme"),
+                   _render_app(root, "btop.theme", ctx), False)
+        conf = os.path.join(XDG_CONFIG, "btop", "btop.conf")
+        txt = open(conf, encoding="utf-8").read() if os.path.exists(conf) else ""
+        line = 'color_theme = "rice-noir"'
+        if re.search(r"^color_theme\s*=.*$", txt, flags=re.M):
+            txt = re.sub(r"^color_theme\s*=.*$", line, txt, flags=re.M)
+        else:
+            txt = txt.rstrip("\n") + ("\n" if txt else "") + line + "\n"
+        txt = re.sub(r"^theme_background\s*=.*$", "theme_background = True", txt, flags=re.M)
+        write_file(conf, txt, False)
+        done.append("btop")
+    if it["fastfetch"]:
+        dest = os.path.join(XDG_CONFIG, "fastfetch", "config.jsonc")
+        mine = not os.path.exists(dest) or MARK in open(dest, encoding="utf-8").read(200)
+        if mine:
+            write_file(dest, _render_app(root, "fastfetch.jsonc", ctx), False)
+            done.append("fastfetch")
+        elif not quiet:
+            info("fastfetch : ta config perso est gardée (supprime-la pour prendre celle du rice)")
+    if it["nvim"]:
+        write_file(os.path.join(XDG_CONFIG, "nvim", "colors", "rice-noir.lua"),
+                   _render_app(root, "nvim.lua", ctx), False)
+        done.append("neovim")
+    if it["spotify"] and (shutil.which("spicetify") or os.path.isdir(os.path.join(XDG_CONFIG, "spicetify"))):
+        d = os.path.join(XDG_CONFIG, "spicetify", "Themes", "rice-noir")
+        write_file(os.path.join(d, "color.ini"), _render_app(root, "spicetify.ini", ctx), False)
+        if not os.path.exists(os.path.join(d, "user.css")):
+            write_file(os.path.join(d, "user.css"), "/* rice-noir */\n", False)
+        done.append("spotify")
+    if it["discord"]:
+        css = _render_app(root, "vesktop.css", ctx)
+        for app in ("vesktop", "Vencord", "equibop"):
+            if os.path.isdir(os.path.join(XDG_CONFIG, app)):
+                write_file(os.path.join(XDG_CONFIG, app, "themes", "rice-noir.theme.css"), css, False)
+                if "discord" not in done:
+                    done.append("discord")
+    if it["starship"]:
+        dest = os.path.join(XDG_CONFIG, "starship.toml")
+        if not os.path.exists(dest) or MARK in open(dest, encoding="utf-8").read(200):
+            write_file(dest, _render_app(root, "starship.toml", ctx), False)
+            done.append("starship")
+    # curseur (thème par défaut X11)
+    cu = t["cursor"]
+    write_file(os.path.join(HOME, ".icons", "default", "index.theme"),
+               f"[Icon Theme]\nName=Default\nInherits={cu['theme']}\n", False)
+    if done and not quiet:
+        ok("thèmes des apps : " + ", ".join(done))
+
+
+PROMPT_BLOCK = {
+    "zsh": '# rice-noir début\ncommand -v starship >/dev/null && eval "$(starship init zsh)"\n# rice-noir fin\n',
+    "bash": '# rice-noir début\ncommand -v starship >/dev/null && eval "$(starship init bash)"\n# rice-noir fin\n',
+}
+
+
+def set_prompt(on):
+    for sh, rc in (("zsh", ".zshrc"), ("bash", ".bashrc")):
+        path = os.path.join(HOME, rc)
+        if not os.path.exists(path):
+            continue
+        txt = open(path, encoding="utf-8").read()
+        txt = re.sub(r"\n*# rice-noir début.*?# rice-noir fin\n?", "\n", txt, flags=re.S).rstrip("\n") + "\n"
+        if on:
+            txt += "\n" + PROMPT_BLOCK[sh]
+            if "powerlevel10k" in txt or "p10k" in txt:
+                warn(f"{rc} : powerlevel10k détecté — commente ses lignes (source …p10k…) sinon il reprend la main")
+            if "oh-my-posh" in txt:
+                warn(f"{rc} : oh-my-posh détecté — commente sa ligne « eval … oh-my-posh … »")
+        write_file(path, txt, False)
+        ok(f"{rc} {'mis à jour' if on else 'nettoyé'}")
+    info("ouvre un nouveau terminal pour voir le prompt")
+
+
+def run_boot(t, restore=False):
+    root = data_dir()
+    bdir = os.path.join(root, "boot")
+    if restore:
+        os.execvp("sudo", ["sudo", "bash", os.path.join(bdir, "boot-restore.sh")])
+    import tempfile
+    ctx, _ = build_context(t)
+    tmp = tempfile.mkdtemp(prefix="rice-boot-")
+    for fn in ("rice-noir.plymouth", "rice-noir.script", "theme.txt"):
+        with open(os.path.join(bdir, fn), encoding="utf-8") as f:
+            write_file(os.path.join(tmp, fn), render_text(f.read(), ctx, fn), False)
+    font = subprocess.run(["fc-match", "-f", "%{file}", t["font"]["family"] + ":style=Regular"],
+                          capture_output=True, text=True).stdout.strip() if shutil.which("fc-match") else ""
+    col = t["colors"]
+    print(c("1", "\n  thème de démarrage") + c("2", " — touche au système (sudo), chaque étape demande confirmation\n"))
+    os.execvp("sudo", ["sudo", "bash", os.path.join(bdir, "boot-theme.sh"), tmp, font,
+                       col["fg"], col["bg"], col["fg_dim"]])
+
+
+def apply_spotify():
+    if not shutil.which("spicetify"):
+        die("spicetify n'est pas installé (AUR : yay -S spicetify-cli)")
+    for cmd in (["spicetify", "config", "current_theme", "rice-noir", "color_scheme", "rice-noir"],
+                ["spicetify", "apply"]):
+        if subprocess.run(cmd).returncode != 0:
+            die(f"échec : {' '.join(cmd)}")
+    ok("Spotify thémé (relance Spotify si besoin)")
+
+
+# ── palette depuis le fond d'écran ──────────────────────────────────
+def mix(a, b, f):
+    ra, rb = rgb(a), rgb(b)
+    return "#" + "".join(f"{round(x + (y - x) * f):02x}" for x, y in zip(ra, rb))
+
+
+def palette_from_image(path):
+    import colorsys
+    magick = shutil.which("magick") or shutil.which("convert")
+    if not magick:
+        die("imagemagick requis : sudo pacman -S imagemagick")
+    out = subprocess.run([magick, path, "-resize", "120x120", "-colors", "16", "-depth", "8",
+                          "-format", "%c", "histogram:info:-"], capture_output=True, text=True).stdout
+    best, score = None, -1
+    for line in out.splitlines():
+        m = re.search(r"^\s*(\d+):.*?(#[0-9A-Fa-f]{6})\b", line)
+        if not m:
+            continue
+        count, hx = int(m.group(1)), m.group(2).lower()
+        h, l, sat = colorsys.rgb_to_hls(*(x / 255 for x in rgb(hx)))
+        if l < 0.18 or l > 0.92:
+            continue
+        sc = (sat ** 1.5) * (count ** 0.5) * (1 - abs(l - 0.55))
+        if sc > score:
+            best, score = hx, sc
+    if not best:
+        die("pas de couleur exploitable dans l'image (trop sombre ou grise ?)")
+    h, l, sat = colorsys.rgb_to_hls(*(x / 255 for x in rgb(best)))
+    acc = "#" + "".join(f"{round(x * 255):02x}" for x in colorsys.hls_to_rgb(h, max(l, 0.62), min(1, sat * 1.1)))
+    return {
+        "bg": "#000000",
+        "bg_alt": mix("#000000", acc, 0.06),
+        "fg": mix("#e0e0e0", acc, 0.08),
+        "fg_dim": mix("#4a4a4a", acc, 0.18),
+        "icon": mix(acc, "#808080", 0.25),
+        "accent": acc,
+        "urgent": "#e06c75",
+        "border_active": mix(acc, "#000000", 0.25),
+        "border_inactive": mix("#141414", acc, 0.08),
+    }
+
+
+def export_theme(t, path):
+    path = os.path.expanduser(path)
+    with open(path, "w") as f:
+        json.dump(t, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    ok(f"rice exporté : {path}")
+
+
+def import_theme(path):
+    try:
+        with open(os.path.expanduser(path)) as f:
+            t = deep_merge(DEFAULTS, json.load(f))
+    except (OSError, json.JSONDecodeError) as e:
+        die(f"import impossible : {e}")
+    errs = validate(t)
+    if errs:
+        for e in errs:
+            warn(e)
+        die("fichier invalide")
+    return t
+
+
+def is_dirty(t):
+    try:
+        with open(APPLIED_MARK) as f:
+            return f.read() != json.dumps(t, sort_keys=True)
+    except OSError:
+        return True
+
+
+def running(name):
+    return subprocess.run(["pgrep", "-x", name], stdout=subprocess.DEVNULL).returncode == 0
+
+
+def ensure_sxhkd():
+    """Recharge sxhkd ; le relance s'il lit un autre fichier que le nôtre."""
+    dn = subprocess.DEVNULL
+    ours = os.path.join(XDG_CONFIG, "sxhkd", "sxhkdrc")
+    out = subprocess.run(["pgrep", "-a", "-x", "sxhkd"], capture_output=True, text=True).stdout
+    wrong = False
+    for line in out.splitlines():
+        args = line.split()[2:]
+        if "-c" in args:
+            i = args.index("-c")
+            path = args[i + 1] if i + 1 < len(args) else ""
+            if os.path.realpath(os.path.expanduser(path)) != os.path.realpath(ours):
+                wrong = True
+                warn(f"sxhkd lisait {path} : relancé avec {ours}")
+    if wrong or not out.strip():
+        subprocess.run(["pkill", "-x", "sxhkd"], stdout=dn, stderr=dn)
+        time.sleep(0.3)
+        subprocess.Popen(["sxhkd", "-c", ours], stdout=dn, stderr=dn, start_new_session=True)
+    else:
+        subprocess.run(["pkill", "-USR1", "-x", "sxhkd"], stdout=dn, stderr=dn)
+
+
+def reload_session(quiet=False):
+    if not os.environ.get("DISPLAY") or not running("bspwm"):
+        if not quiet:
+            info("pas de session bspwm active : les changements prendront effet au prochain lancement.")
+        return
+    dn = subprocess.DEVNULL
+    for p in ("picom", "dunst"):
+        subprocess.run(["pkill", "-x", p], stdout=dn, stderr=dn)
+    for _ in range(20):
+        if not running("picom"):
+            break
+        time.sleep(0.1)
+    subprocess.Popen(["sh", os.path.join(XDG_CONFIG, "bspwm", "bspwmrc")],
+                     stdout=dn, stderr=dn, start_new_session=True)
+    ensure_sxhkd()
+    subprocess.run(["pkill", "-USR1", "-x", "kitty"], stdout=dn, stderr=dn)
+    if not quiet:
+        ok("session rechargée (bspwm, polybar, picom, dunst, sxhkd, kitty)")
+
+
+# ════════════════════════════════════════════════════════════════════
+#  Aperçu de la barre dans le terminal
+# ════════════════════════════════════════════════════════════════════
+def preview(t, width=None):
+    col = t["colors"]
+    ic = NERD if t["bar"]["icons"] else TEXT
+    width = width or min(shutil.get_terminal_size((100, 20)).columns - 2, 140)
+
+    def seg(text, fg="fg", bg="bg"):
+        return (text, col[fg], col[bg])
+
+    def module(name):
+        if name == "bspwm":
+            w = t["workspaces"]
+            out = []
+            for i in range(w["count"]):
+                state = "focused" if i == 0 else ("occupied" if i in (1, 2) else "empty")
+                if state == "empty" and w["hide_empty"]:
+                    continue
+                st = w["style"]
+                if st == "numbers":
+                    lab = str(i + 1)
+                elif st == "roman":
+                    lab = ROMAN[i]
+                elif st == "icons":
+                    lab = ic["ws"][i]
+                else:
+                    lab = "○" if state == "empty" else "●"
+                fg = {"focused": "accent", "occupied": "icon", "empty": "fg_dim"}[state]
+                out.append(seg(f" {lab} ", fg, "bg_alt" if state == "focused" else "bg"))
+            return out
+        if name == "music":
+            txt = "Daft Punk - Veridis Quo (extended mix)"
+            mx = t["music"]["max_len"]
+            if len(txt) > mx:
+                txt = txt[:mx - 1] + "…"
+            return [seg(f"{ic['play']} {txt}")]
+        if name == "date":
+            lab = time.strftime(t["clock"]["date"]) + "  " if t["clock"]["date"] else ""
+            return [seg(ic["clock"], "icon"), seg(lab + time.strftime(t["clock"]["time"]), "accent")]
+        samples = {
+            "cpu": (ic["cpu"], " 7%"),
+            "memory": (ic["memory"], {"used": "3.41 GiB", "used_total": "3.41 GiB/15.5 GiB",
+                                      "percent": "22%"}[t["memory"]["show"]]),
+            "filesystem": (ic["disk"], {"percent": "41%", "used": "96 GiB",
+                                        "used_total": "96 GiB/234 GiB"}[t["disk"]["show"]]),
+            "wlan": (ic["wifi"], "MaBox"),
+            "eth": (ic["eth"], "192.168.1.20"),
+            "battery": (ic["ramp"][3] + " ", "78%"),
+            "volume": (ic["volume"], "55%"),
+            "temperature": (ic["temp"], "48°C"),
+            "xwindow": ("", "alacritty"),
+            "updates": (ic["updates"], "12"),
+            "cava": ("", "▂▅▇▃▆▂▄▇▅▃"),
+            "recording": ("", "● REC 00:42"),
+            "control": (ic["control"], ""),
+            "bluetooth": (ic["bluetooth"], "Casque"),
+            "weather": ("\U000f0595 " if t["bar"]["icons"] else "", "8°C"),
+        }
+        i, v = samples[name]
+        return [seg(i, "icon"), seg(v, "fg_dim" if name == "xwindow" else "fg")]
+
+    sep = t["bar"]["separator"]
+    gap = " " * t["bar"]["module_margin"]
+
+    def zone(z):
+        out = []
+        for k, name in enumerate(t["modules"][z]):
+            if k:
+                out.append(seg(gap))
+                if sep:
+                    out += [seg(sep, "fg_dim"), seg(gap)]
+            out += module(name)
+        return out
+
+    L, C, R = (zone(z) for z in ZONES)
+    ln = lambda s: sum(len(x[0]) for x in s)
+    pad = " " * t["bar"]["padding"]
+    inner = width - 2 * len(pad)
+    lc = max(1, (inner - ln(C)) // 2 - ln(L))
+    rc = max(1, inner - ln(L) - lc - ln(C) - ln(R))
+    line = [seg(pad)] + L + [seg(" " * lc)] + C + [seg(" " * rc)] + R + [seg(pad)]
+
+    def paint(segs):
+        if not TTY:
+            return "".join(s[0] for s in segs)
+        out = ""
+        for txt, fg, bg in segs:
+            (fr, fgc, fb), (br, bgc, bb) = rgb(fg), rgb(bg)
+            out += f"\033[38;2;{fr};{fgc};{fb}m\033[48;2;{br};{bgc};{bb}m{txt}"
+        return out + "\033[0m"
+
+    bord = t["bar"]["border"]
+    edge = [seg(" " * width, "fg", "border_inactive")]
+    top = t["bar"]["position"] == "top"
+    print()
+    if bord and (t["bar"]["floating"] or not top):
+        print("  " + paint(edge) if TTY else "")
+    print("  " + paint(line))
+    if bord and (t["bar"]["floating"] or top):
+        print("  " + paint(edge) if TTY else "")
+    b = t["bar"]
+    print(c("2", f"  {b['position']} · {b['height']}px · "
+                 f"{'flottante (marge ' + str(b['margin']) + ', coins ' + str(t['corners']['bar']) + ')' if b['floating'] else 'collée au bord'}"
+                 f" · bordure {b['border']}px"))
+    print()
+
+
+# ════════════════════════════════════════════════════════════════════
+#  Menu interactif
+# ════════════════════════════════════════════════════════════════════
+def clear():
+    if TTY:
+        print("\033[2J\033[H", end="")
+
+
+def ask(prompt, default=None):
+    d = f" {c('2', '[' + str(default) + ']')}" if default not in (None, "") else ""
+    try:
+        r = input(f"  {prompt}{d} › ").strip()
+    except EOFError:
+        print()
+        sys.exit(0)
+    return r if r else (default if default is not None else "")
+
+
+def ask_int(prompt, cur, lo, hi):
+    while True:
+        r = ask(f"{prompt} ({lo}-{hi})", cur)
+        try:
+            v = int(r)
+            if lo <= v <= hi:
+                return v
+        except ValueError:
+            pass
+        warn(f"un nombre entre {lo} et {hi}")
+
+
+def ask_bool(prompt, cur):
+    r = ask(f"{prompt} (o/n)", "o" if cur else "n").lower()
+    return r in ("o", "oui", "y", "yes", "1", "true")
+
+
+def ask_choice(prompt, choices, cur):
+    for i, ch in enumerate(choices, 1):
+        mark = c("1", " ←") if ch == cur else ""
+        print(f"    {c('2', str(i))}  {ch}{mark}")
+    r = ask(prompt, cur)
+    if r.isdigit() and 1 <= int(r) <= len(choices):
+        return choices[int(r) - 1]
+    if r in choices:
+        return r
+    warn("choix invalide, inchangé")
+    return cur
+
+
+def header(title, t):
+    clear()
+    print(c("1", f"  rice-noir · {title}"))
+    preview(t)
+
+
+def pause():
+    ask(c("2", "entrée pour continuer"), "")
+
+
+def menu_colors(t):
+    keys = list(DEFAULTS["colors"])
+    while True:
+        header("couleurs", t)
+        for i, k in enumerate(keys, 1):
+            v = t["colors"][k]
+            print(f"    {c('2', f'{i:>2}')}  {swatch(v)} {v}  {k:<16} {c('2', COLOR_HELP[k])}")
+        print(f"\n    {c('2', ' p')}  palettes toutes faites")
+        r = ask("numéro à modifier (entrée = retour)", "")
+        if not r:
+            return
+        if r == "p":
+            menu_presets(t)
+            continue
+        if r.isdigit() and 1 <= int(r) <= len(keys):
+            k = keys[int(r) - 1]
+            v = ask(f"nouvelle couleur pour {k} (#rrggbb)", t["colors"][k])
+            if not v.startswith("#"):
+                v = "#" + v
+            if HEX_RE.match(v):
+                t["colors"][k] = v.lower()
+                save_theme(t)
+            else:
+                warn("format attendu : #rrggbb")
+                pause()
+
+
+def menu_presets(t):
+    header("palettes", t)
+    names = list(PRESETS)
+    for i, n in enumerate(names, 1):
+        p = PRESETS[n]
+        sw = "".join(swatch(p[k], 2) for k in ("bg", "bg_alt", "fg_dim", "icon", "fg", "accent", "urgent"))
+        print(f"    {c('2', str(i))}  {sw}  {n}")
+    r = ask("palette (entrée = annuler)", "")
+    if r.isdigit() and 1 <= int(r) <= len(names):
+        t["colors"] = dict(PRESETS[names[int(r) - 1]])
+        save_theme(t)
+    elif r in PRESETS:
+        t["colors"] = dict(PRESETS[r])
+        save_theme(t)
+
+
+def installed_fonts():
+    try:
+        out = subprocess.run(["fc-list", ":", "family"], capture_output=True, text=True).stdout
+    except FileNotFoundError:
+        return []
+    fams = set()
+    for line in out.splitlines():
+        for f in line.split(","):
+            f = f.strip()
+            if "Nerd Font" in f and "Propo" not in f and not f.endswith("Mono"):
+                fams.add(f)
+    return sorted(fams)
+
+
+def menu_font(t):
+    header("police", t)
+    f = t["font"]
+    print(f"    famille : {f['family']}  ·  barre/menus : {f['size']}  ·  terminal : {f['term_size']}\n")
+    fonts = installed_fonts()
+    if fonts:
+        print(c("2", "    Nerd Fonts installées :"))
+        for i, n in enumerate(fonts, 1):
+            print(f"    {c('2', f'{i:>2}')}  {n}")
+        print(c("2", "    (autres : sudo pacman -S ttf-iosevka-nerd ttf-firacode-nerd ttf-hack-nerd …)\n"))
+    r = ask("famille (numéro ou nom, entrée = garder)", "")
+    if r.isdigit() and fonts and 1 <= int(r) <= len(fonts):
+        f["family"] = fonts[int(r) - 1]
+    elif r:
+        f["family"] = r
+        if fonts and r not in fonts:
+            warn("police non trouvée par fc-list — vérifie qu'elle est installée")
+    f["size"] = ask_int("taille barre / rofi / notifs", f["size"], 5, 40)
+    f["term_size"] = ask_int("taille terminal", f["term_size"], 5, 40)
+    if not t["bar"]["icons"] or "Nerd" in f["family"]:
+        pass
+    else:
+        warn("sans Nerd Font les icônes de la barre ne s'afficheront pas (désactive-les dans Barre)")
+    save_theme(t)
+
+
+def menu_corners(t):
+    header("coins & fenêtres", t)
+    t["corners"]["windows"] = ask_int("arrondi des fenêtres / rofi / notifs (0 = carré)", t["corners"]["windows"], 0, 40)
+    t["corners"]["bar"] = ask_int("arrondi de la barre (visible si flottante)", t["corners"]["bar"], 0, 40)
+    t["windows"]["gap"] = ask_int("espace entre fenêtres (gaps)", t["windows"]["gap"], 0, 100)
+    t["windows"]["border"] = ask_int("épaisseur bordure fenêtres", t["windows"]["border"], 0, 20)
+    t["effects"]["shadow"] = ask_bool("ombres", t["effects"]["shadow"])
+    t["effects"]["fade"] = ask_bool("fondus d'ouverture/fermeture", t["effects"]["fade"])
+    t["effects"]["backend"] = ask_choice("backend picom (xrender si glx bug, ex. en VM)",
+                                         ["glx", "xrender"], t["effects"]["backend"])
+    save_theme(t)
+
+
+def menu_bar(t):
+    b = t["bar"]
+    while True:
+        header("barre", t)
+        items = [
+            ("position", b["position"]),
+            ("hauteur", f"{b['height']}px"),
+            ("flottante (détachée du bord)", "oui" if b["floating"] else "non"),
+            ("marge si flottante", b["margin"]),
+            ("arrondi", t["corners"]["bar"]),
+            ("bordure", f"{b['border']}px"),
+            ("padding aux extrémités", b["padding"]),
+            ("espace entre modules", b["module_margin"]),
+            ("séparateur", repr(b["separator"]) if b["separator"] else "aucun"),
+            ("icônes Nerd Font", "oui" if b["icons"] else "non (texte)"),
+            ("style", "îlots (blocs séparés)" if b["style"] == "islands" else "barre pleine"),
+        ]
+        for i, (k, v) in enumerate(items, 1):
+            print(f"    {c('2', f'{i:>2}')}  {k:<30} {v}")
+        r = ask("numéro (entrée = retour)", "")
+        if not r:
+            return
+        if r == "1":
+            b["position"] = "bottom" if b["position"] == "top" else "top"
+        elif r == "2":
+            b["height"] = ask_int("hauteur", b["height"], 14, 80)
+        elif r == "3":
+            b["floating"] = not b["floating"]
+        elif r == "4":
+            b["margin"] = ask_int("marge", b["margin"], 0, 100)
+        elif r == "5":
+            t["corners"]["bar"] = ask_int("arrondi", t["corners"]["bar"], 0, 40)
+        elif r == "6":
+            b["border"] = ask_int("bordure", b["border"], 0, 10)
+        elif r == "7":
+            b["padding"] = ask_int("padding", b["padding"], 0, 10)
+        elif r == "8":
+            b["module_margin"] = ask_int("espace", b["module_margin"], 0, 10)
+        elif r == "9":
+            print(c("2", "    exemples : │  |  ·  /  •   (\"none\" pour aucun)"))
+            s = ask("séparateur", b["separator"] or "none")
+            b["separator"] = "" if s == "none" else s
+        elif r == "10":
+            b["icons"] = not b["icons"]
+        elif r == "11":
+            b["style"] = "plain" if b["style"] == "islands" else "islands"
+            if b["style"] == "islands" and not b["floating"]:
+                info("astuce : avec les îlots, une barre flottante (3) rend mieux")
+                pause()
+        save_theme(t)
+
+
+def menu_modules(t):
+    mods = t["modules"]
+    while True:
+        header("modules de la barre", t)
+        used = [m for z in ZONES for m in mods[z]]
+        n = 0
+        index = []
+        for z in ZONES:
+            print(f"    {c('1', ZONE_FR[z]):<20}")
+            if not mods[z]:
+                print(c("2", "        (vide)"))
+            for m in mods[z]:
+                n += 1
+                index.append((z, m))
+                print(f"      {c('2', f'{n:>2}')}  {m:<12} {c('2', MODULES[m])}")
+        free = [m for m in MODULES if m not in used]
+        print(f"\n    {c('1', 'non affichés')} : " + (", ".join(free) if free else c("2", "aucun")))
+        print(c("2", "\n    a ajouter · s supprimer · < > déplacer dans la zone · z changer de zone · "
+                     "e réécrire une zone"))
+        r = ask("action (entrée = retour)", "")
+        if not r:
+            return
+        cmd, *rest = r.split()
+        try:
+            if cmd == "a":
+                if not free:
+                    continue
+                for i, m in enumerate(free, 1):
+                    print(f"    {c('2', str(i))}  {m:<12} {c('2', MODULES[m])}")
+                pick = ask("module", "")
+                m = free[int(pick) - 1] if pick.isdigit() else pick
+                if m not in free:
+                    raise ValueError
+                z = ZONE_ALIAS[ask("zone (g/c/d)", "d").lower()]
+                mods[z].append(m)
+            elif cmd in ("s", "<", ">", "z"):
+                num = int(rest[0]) if rest else int(ask("numéro du module", ""))
+                z, m = index[num - 1]
+                lst = mods[z]
+                i = lst.index(m)
+                if cmd == "s":
+                    lst.remove(m)
+                elif cmd == "<" and i > 0:
+                    lst[i - 1], lst[i] = lst[i], lst[i - 1]
+                elif cmd == ">" and i < len(lst) - 1:
+                    lst[i + 1], lst[i] = lst[i], lst[i + 1]
+                elif cmd == "z":
+                    nz = ZONE_ALIAS[ask("vers quelle zone (g/c/d)", "d").lower()]
+                    lst.remove(m)
+                    mods[nz].append(m)
+            elif cmd == "e":
+                z = ZONE_ALIAS[(rest[0] if rest else ask("zone (g/c/d)", "d")).lower()]
+                new = ask(f"modules de la zone {ZONE_FR[z]} dans l'ordre (espaces)", " ".join(mods[z]))
+                lst = new.replace(",", " ").split()
+                bad = [x for x in lst if x not in MODULES]
+                if bad:
+                    warn(f"inconnu(s) : {', '.join(bad)}")
+                    pause()
+                    continue
+                for oz in ZONES:
+                    if oz != z:
+                        mods[oz] = [x for x in mods[oz] if x not in lst]
+                mods[z] = lst
+            else:
+                continue
+            save_theme(t)
+        except (ValueError, IndexError, KeyError):
+            warn("entrée invalide")
+            pause()
+
+
+def menu_workspaces(t):
+    header("bureaux", t)
+    w = t["workspaces"]
+    w["count"] = ask_int("nombre de bureaux", w["count"], 1, 10)
+    print(c("2", "    numbers = 1 2 3 · roman = I II III · dots = ● ○ · icons = icônes par bureau"))
+    w["style"] = ask_choice("style", list(WS_STYLES), w["style"])
+    w["hide_empty"] = ask_bool("masquer les bureaux vides", w["hide_empty"])
+    save_theme(t)
+
+
+def menu_clock(t):
+    header("horloge", t)
+    print(c("2", "    format strftime : %H:%M = 14:05 · %I:%M %p = 02:05 PM · %a %d %b = ven. 27 nov"))
+    print(c("2", "    %A = jour complet · %d/%m = 27/11 · %Y = année. date vide (\"none\") = heure seule."))
+    t["clock"]["time"] = ask("format de l'heure", t["clock"]["time"])
+    d = ask("format de la date", t["clock"]["date"] or "none")
+    t["clock"]["date"] = "" if d == "none" else d
+    save_theme(t)
+
+
+def menu_extras(t):
+    while True:
+        header("affichage des modules & apps", t)
+        items = [
+            ("ram : affichage", t["memory"]["show"]),
+            ("disque : point de montage", t["disk"]["mount"]),
+            ("disque : affichage", t["disk"]["show"]),
+            ("musique : longueur max", t["music"]["max_len"]),
+            ("wifi : texte", t["network"]["wlan_label"]),
+            ("ethernet : texte", t["network"]["eth_label"]),
+            ("batterie : seuil alerte %", t["battery"]["low"]),
+            ("terminal", t["apps"]["terminal"]),
+            ("lanceur", t["apps"]["launcher"]),
+            ("navigateur", t["apps"]["browser"]),
+            ("couleurs Firefox synchro", "oui" if t["browser_theme"]["sync"] else "non"),
+            ("thème GTK noir (Thunar…)", "oui" if t["gtk"]["enabled"] else "non"),
+            ("icônes GTK", t["gtk"]["icons"]),
+        ]
+        for i, (k, v) in enumerate(items, 1):
+            print(f"    {c('2', f'{i:>2}')}  {k:<28} {v}")
+        r = ask("numéro (entrée = retour)", "")
+        if not r:
+            return
+        if r == "1":
+            print(c("2", "    used = 3.4 GiB · used_total = 3.4 GiB/15.5 GiB · percent = 22%"))
+            t["memory"]["show"] = ask_choice("ram", ["used", "used_total", "percent"], t["memory"]["show"])
+        elif r == "2":
+            t["disk"]["mount"] = ask("point de montage", t["disk"]["mount"])
+        elif r == "3":
+            t["disk"]["show"] = ask_choice("disque", ["percent", "used", "used_total"], t["disk"]["show"])
+        elif r == "4":
+            t["music"]["max_len"] = ask_int("caractères max", t["music"]["max_len"], 5, 200)
+        elif r == "5":
+            print(c("2", "    jetons : %essid% %signal% %local_ip% %downspeed% %upspeed%"))
+            t["network"]["wlan_label"] = ask("texte wifi", t["network"]["wlan_label"])
+        elif r == "6":
+            print(c("2", "    jetons : %ifname% %local_ip% %downspeed% %upspeed%"))
+            t["network"]["eth_label"] = ask("texte ethernet", t["network"]["eth_label"])
+        elif r == "7":
+            t["battery"]["low"] = ask_int("seuil", t["battery"]["low"], 1, 90)
+        elif r == "8":
+            t["apps"]["terminal"] = ask("terminal (doit accepter -e)", t["apps"]["terminal"])
+        elif r == "9":
+            t["apps"]["launcher"] = ask("lanceur", t["apps"]["launcher"])
+        elif r == "10":
+            t["apps"]["browser"] = ask("navigateur", t["apps"]["browser"])
+        elif r == "11":
+            on = not t["browser_theme"]["sync"]
+            t["browser_theme"]["sync"] = on
+            if on:
+                info(f"profils trouvés : {len(browser_profiles())} — appliqué au prochain « a »")
+            else:
+                unsync_browser()
+            pause()
+        elif r == "12":
+            t["gtk"]["enabled"] = not t["gtk"]["enabled"]
+        elif r == "13":
+            print(c("2", "    ex : Papirus-Dark · Adwaita · Papirus (dossier dans /usr/share/icons)"))
+            t["gtk"]["icons"] = ask("thème d'icônes", t["gtk"]["icons"])
+        save_theme(t)
+
+
+def term_preview(t):
+    ctx, _ = build_context(t)
+    n = "".join(swatch(ctx[f"term.{x}"], 3) for x in TERM_COLOR_NAMES)
+    b = "".join(swatch(ctx[f"term.b{x}"], 3) for x in TERM_COLOR_NAMES)
+    print(f"    normal  {swatch(t['colors']['bg_alt'], 3)}{n}{swatch(t['colors']['fg'], 3)}")
+    print(f"    vif     {swatch(t['colors']['fg_dim'], 3)}{b}{swatch(t['colors']['accent'], 3)}\n")
+
+
+def prompt_summary(t):
+    pr = t["prompt"]
+    bits = [k for k, lab in (("user", "user"), ("host", "machine"), ("dir", "dossier"), ("git", "git"))
+            if pr[k]]
+    return f"{' '.join(bits)} {pr['symbol']}".strip() + (" (2 lignes)" if pr["newline"] else "")
+
+
+def prompt_example(t):
+    pr, col = t["prompt"], t["colors"]
+    def fg(hx, txt):
+        r_, g_, b_ = rgb(hx)
+        return f"\033[38;2;{r_};{g_};{b_}m{txt}\033[0m" if TTY else txt
+    head = ""
+    if pr["user"]:
+        head += fg(col["icon"], "dodo") + " "
+    if pr["host"]:
+        head += fg(col["fg_dim"], "@arch") + " "
+    if pr["dir"]:
+        head += fg(col["accent"], "~/projets/rice") + " "
+    if pr["git"]:
+        head += fg(col["icon"], "\ue725 main") + " "
+    sep = "\n    " if head and pr["newline"] else ""
+    return "    " + head + sep + fg(col["accent"], pr["symbol"]) + " " + fg(col["fg"], "ls")
+
+
+def zshrc_active():
+    for rc in (".zshrc", ".bashrc"):
+        p = os.path.join(HOME, rc)
+        if os.path.exists(p) and f"# {MARK} début" in open(p, encoding="utf-8").read():
+            return True
+    return False
+
+
+def menu_prompt(t):
+    pr = t["prompt"]
+    while True:
+        clear()
+        print(c("1", "  rice-noir · prompt du shell\n"))
+        print(prompt_example(t) + "\n")
+        items = [
+            ("symbole", pr["symbol"]),
+            ("nom d'utilisateur", "oui" if pr["user"] else "non"),
+            ("nom de la machine", "oui" if pr["host"] else "non"),
+            ("dossier courant", "oui" if pr["dir"] else "non"),
+            ("branche git", "oui" if pr["git"] else "non"),
+            ("durée des commandes longues", "oui" if pr["duration"] else "non"),
+            ("symbole sur une 2e ligne", "oui" if pr["newline"] else "non"),
+            ("activé dans le shell", "oui" if zshrc_active() else c("33", "non — choisis 8")),
+        ]
+        for i, (k, v) in enumerate(items, 1):
+            print(f"    {c('2', str(i))}  {k:<30} {v}")
+        r = ask("numéro (entrée = retour)", "")
+        if not r:
+            return
+        if r == "1":
+            print(c("2", "    ex : >  $  ❯  λ  →  ▶  %  ::  (ce que tu veux)"))
+            sym = ask("symbole", pr["symbol"])
+            if sym and "\'\'\'" not in sym:
+                pr["symbol"] = sym
+        elif r in "234567" and len(r) == 1:
+            k = ["user", "host", "dir", "git", "duration", "newline"][int(r) - 2]
+            pr[k] = not pr[k]
+        elif r == "8":
+            t["integrations"]["starship"] = True
+            set_prompt(not zshrc_active())
+            pause()
+        save_theme(t)
+
+
+def menu_terminal(t):
+    tm = t["terminal"]
+    while True:
+        header("terminal (alacritty / kitty)", t)
+        term_preview(t)
+        items = [
+            ("terminal utilisé", t["apps"]["terminal"]),
+            ("palette de couleurs", tm["palette"]),
+            ("opacité", f"{tm['opacity']}%"),
+            ("marge intérieure", f"{tm['padding']}px"),
+            ("curseur", tm["cursor"]),
+            ("clignotement", "oui" if tm["blink"] else "non"),
+            ("taille de police", t["font"]["term_size"]),
+            ("prompt du shell", prompt_summary(t)),
+        ]
+        for i, (k, v) in enumerate(items, 1):
+            print(f"    {c('2', f'{i:>2}')}  {k:<24} {v}")
+        print(c("2", "\n    alacritty et kitty sont tous les deux configurés, change juste celui utilisé."))
+        r = ask("numéro (entrée = retour)", "")
+        if not r:
+            return
+        if r == "1":
+            t["apps"]["terminal"] = ask_choice("terminal", ["alacritty", "kitty"], t["apps"]["terminal"])
+            if not shutil.which(t["apps"]["terminal"]):
+                warn(f"{t['apps']['terminal']} n'est pas installé : sudo pacman -S {t['apps']['terminal']}")
+                pause()
+        elif r == "2":
+            print(c("2", "    doux = couleurs pastel · mono = tout en gris · vif = saturé · accent = suit ton accent"))
+            tm["palette"] = ask_choice("palette", list(TERM_PALETTES), tm["palette"])
+        elif r == "3":
+            print(c("2", "    sous 100 %, le fond devient transparent (picom requis)"))
+            tm["opacity"] = ask_int("opacité %", tm["opacity"], 10, 100)
+        elif r == "4":
+            tm["padding"] = ask_int("marge", tm["padding"], 0, 60)
+        elif r == "5":
+            tm["cursor"] = ask_choice("curseur", ["block", "beam", "underline"], tm["cursor"])
+        elif r == "6":
+            tm["blink"] = not tm["blink"]
+        elif r == "7":
+            t["font"]["term_size"] = ask_int("taille", t["font"]["term_size"], 5, 40)
+        elif r == "8":
+            menu_prompt(t)
+            continue
+        save_theme(t)
+
+
+def menu_keys(t):
+    k = t["keys"]
+    actions = list(KEY_ACTIONS)
+    while True:
+        clear()
+        print(c("1", "  rice-noir · raccourcis\n"))
+        print(f"    {c('2', ' 0')}  {'touche principale (mod)':<34} {c('1', k['mod'])}")
+        arr = "← → = bureaux" if k["arrows"] == "desktops" else "flèches = focus fenêtres"
+        print(f"    {c('2', ' f')}  {'flèches':<34} {c('1', arr)}\n")
+        for i, a in enumerate(actions, 1):
+            combo = k.get(a, "none")
+            shown = key_combo(t, combo) or c("2", "désactivé")
+            print(f"    {c('2', f'{i:>2}')}  {KEY_ACTIONS[a][0]:<34} {shown}")
+        print(c("2", f"\n    + fixes : {k['mod']} + hjkl/flèches (focus), +shift (déplacer), +1…0 (bureaux), "
+                     f"+ctrl (présélection), +alt (redimensionner)"))
+        r = ask("numéro à modifier (entrée = retour)", "")
+        if not r:
+            return
+        if r == "0":
+            print(c("2", "    super = touche Windows · alt = pratique en VM (super capturée par l'hôte)"))
+            k["mod"] = ask_choice("touche principale", ["super", "alt", "ctrl", "hyper"], k["mod"])
+        elif r == "f":
+            print(c("2", "    desktops = ← → changent de bureau · focus = les 4 flèches changent de fenêtre"))
+            k["arrows"] = ask_choice("flèches", ["desktops", "focus"], k["arrows"])
+        elif r.isdigit() and 1 <= int(r) <= len(actions):
+            a = actions[int(r) - 1]
+            print(c("2", "    écris « mod » pour la touche principale. ex : mod + Return · mod + shift + w · "
+                         "ctrl + alt + t · Print"))
+            print(c("2", "    touches spéciales : Return space Tab Escape BackSpace Print F1… slash comma"))
+            print(c("2", "    « none » pour désactiver"))
+            new = ask(f"raccourci pour « {KEY_ACTIONS[a][0]} »", k.get(a, "none"))
+            old = k.get(a)
+            k[a] = new if new == "none" else norm_key(new)
+            errs = key_problems(t)
+            if errs:
+                for e in errs:
+                    warn(e)
+                k[a] = old
+                pause()
+                continue
+        else:
+            continue
+        save_theme(t)
+
+
+def list_profiles():
+    if not os.path.isdir(PROFILES_DIR):
+        return []
+    return sorted(f[:-5] for f in os.listdir(PROFILES_DIR) if f.endswith(".json"))
+
+
+def save_profile(t, name):
+    if not re.match(r"^[\w.-]+$", name):
+        die("nom de profil : lettres, chiffres, - _ . uniquement")
+    os.makedirs(PROFILES_DIR, exist_ok=True)
+    with open(os.path.join(PROFILES_DIR, name + ".json"), "w") as f:
+        json.dump(t, f, indent=2, ensure_ascii=False)
+    ok(f"profil « {name} » sauvegardé")
+
+
+def load_profile(name):
+    p = os.path.join(PROFILES_DIR, name + ".json")
+    if not os.path.exists(p):
+        die(f"profil inconnu : {name} (dispo : {', '.join(list_profiles()) or 'aucun'})")
+    with open(p) as f:
+        return deep_merge(DEFAULTS, json.load(f))
+
+
+def menu_profiles(t):
+    clear()
+    print(c("1", "  rice-noir · profils\n"))
+    print(c("2", "    un profil = une sauvegarde complète du rice (couleurs, barre, raccourcis…)\n"))
+    profs = list_profiles()
+    for i, p in enumerate(profs, 1):
+        print(f"    {c('2', str(i))}  {p}")
+    if not profs:
+        print(c("2", "    aucun profil pour l'instant"))
+    print(c("2", "\n    s nom = sauvegarder · c n° = charger · x n° = supprimer · "
+                 "e fichier = exporter · i fichier = importer"))
+    r = ask("action (entrée = retour)", "")
+    parts = r.split(maxsplit=1)
+    if len(parts) != 2:
+        return t
+    cmd, arg = parts
+    pick = profs[int(arg) - 1] if arg.isdigit() and 1 <= int(arg) <= len(profs) else arg
+    if cmd == "s":
+        save_profile(t, arg)
+    elif cmd == "c" and pick in profs:
+        t = load_profile(pick)
+        save_theme(t)
+        ok(f"profil « {pick} » chargé (pense à appliquer)")
+    elif cmd == "e":
+        export_theme(t, arg)
+    elif cmd == "i":
+        t = import_theme(arg)
+        save_theme(t)
+        ok("rice importé (pense à appliquer)")
+    elif cmd == "x" and pick in profs:
+        os.remove(os.path.join(PROFILES_DIR, pick + ".json"))
+        ok(f"profil « {pick} » supprimé")
+    pause()
+    return t
+
+
+def print_keys(t):
+    for a, (desc, _) in KEY_ACTIONS.items():
+        combo = key_combo(t, t["keys"].get(a, "none"))
+        if combo:
+            print(f"{combo:<26} {desc}")
+    m = t["keys"]["mod"]
+    arrows = ([(f"{m} + ← / →", "bureau précédent / suivant"),
+               (f"{m} + shift + ← / →", "envoyer la fenêtre au bureau voisin")]
+              if t["keys"]["arrows"] == "desktops" else [(f"{m} + flèches", "focus")])
+    for combo, desc in arrows + [
+        (f"{m} + h j k l", "focus"),
+        (f"{m} + shift + h j k l", "déplacer la fenêtre"),
+        (f"{m} + 1…0", "aller au bureau"),
+        (f"{m} + shift + 1…0", "envoyer au bureau"),
+        (f"{m} + , / .", "bureau précédent / suivant"),
+        (f"{m} + alt + h j k l", "agrandir"),
+        (f"{m} + alt + shift + h j k l", "rétrécir"),
+        (f"{m} + ctrl + h j k l", "présélection"),
+        (f"{m} + ctrl + space", "annuler présélection"),
+    ]:
+        print(f"{combo:<26} {desc}")
+
+
+def cursor_themes():
+    out = set()
+    for d in ("/usr/share/icons", os.path.join(HOME, ".icons"), os.path.join(HOME, ".local/share/icons")):
+        if os.path.isdir(d):
+            out |= {n for n in os.listdir(d) if os.path.isdir(os.path.join(d, n, "cursors")) and n != "default"}
+    return sorted(out)
+
+
+def menu_more(t):
+    it = t["integrations"]
+    while True:
+        header("extras", t)
+        kb = t["keyboard"]
+        items = [
+            ("disposition clavier", (kb["layout"] + (f" ({kb['variant']})" if kb["variant"] else "")) or "non gérée"),
+            ("ville météo", t["weather"]["city"] or "auto (IP)"),
+            ("palette depuis le fond d'écran", "image" if os.path.exists(WALLPAPER) else "pas de fond"),
+            ("thème btop", "oui" if it["btop"] else "non"),
+            ("thème fastfetch", "oui" if it["fastfetch"] else "non"),
+            ("thème neovim (:colorscheme rice-noir)", "oui" if it["nvim"] else "non"),
+            ("thème Spotify (spicetify)", "oui" if it["spotify"] else "non"),
+            ("thème Discord (Vesktop/Vencord)", "oui" if it["discord"] else "non"),
+            ("prompt starship aux couleurs", "oui" if it["starship"] else "non"),
+            ("widget horloge sur le bureau", "oui" if t["widget"]["enabled"] else "non"),
+            ("position / taille du widget", f"{t['widget']['position']} · {t['widget']['size']}"),
+            ("curseur de souris", f"{t['cursor']['theme']} · {t['cursor']['size']}"),
+            ("notif pochette à chaque morceau", "oui" if t["music"]["notify"] else "non"),
+            ("thème de démarrage (boot, GRUB, ly)", "→"),
+        ]
+        for i, (k, v) in enumerate(items, 1):
+            print(f"    {c('2', f'{i:>2}')}  {k:<38} {v}")
+        r = ask("numéro (entrée = retour)", "")
+        if not r:
+            return
+        if r == "1":
+            print(c("2", "    ex : fr · us · be · ch · ca — variante : (vide) · azerty · oss · latin9 · fr (pour ch)"))
+            print(c("2", "    « none » = ne pas toucher à la disposition"))
+            lay = ask("disposition", kb["layout"] or "none")
+            kb["layout"] = "" if lay == "none" else lay
+            if kb["layout"]:
+                v = ask("variante (entrée = aucune)", kb["variant"] or "none")
+                kb["variant"] = "" if v == "none" else v
+            else:
+                kb["variant"] = ""
+        elif r == "2":
+            v = ask("ville (« auto » = localisation par IP)", t["weather"]["city"] or "auto")
+            t["weather"]["city"] = "" if v == "auto" else v
+        elif r == "3":
+            if not os.path.exists(WALLPAPER):
+                warn("mets d'abord un fond d'écran (menu principal > w)")
+                pause()
+                continue
+            pal = palette_from_image(WALLPAPER)
+            print("    " + "".join(swatch(pal[k], 3) for k in
+                                   ("bg", "bg_alt", "fg_dim", "icon", "fg", "accent", "border_active")))
+            if ask_bool("utiliser cette palette ?", True):
+                t["colors"] = pal
+        elif r == "9":
+            it["starship"] = not it["starship"]
+            if it["starship"] and ask_bool("activer le prompt dans ton shell maintenant ?", True):
+                set_prompt(True)
+                pause()
+            elif not it["starship"]:
+                set_prompt(False)
+                pause()
+        elif r == "10":
+            t["widget"]["enabled"] = not t["widget"]["enabled"]
+        elif r == "11":
+            t["widget"]["position"] = ask_choice("position", list(WIDGET_POS), t["widget"]["position"])
+            t["widget"]["size"] = ask_int("taille de l'heure", t["widget"]["size"], 20, 200)
+        elif r == "12":
+            print(c("2", "    thèmes installés : " + ", ".join(cursor_themes()) or "?"))
+            t["cursor"]["theme"] = ask("thème", t["cursor"]["theme"])
+            t["cursor"]["size"] = ask_int("taille", t["cursor"]["size"], 12, 96)
+        elif r == "13":
+            t["music"]["notify"] = not t["music"]["notify"]
+        elif r == "14":
+            save_theme(t)
+            if ask_bool("lancer l'installation du thème de démarrage (sudo) ?", False):
+                run_boot(t)
+        elif r in "45678" and len(r) == 1:
+            k = ["btop", "fastfetch", "nvim", "spotify", "discord"][int(r) - 4]
+            it[k] = not it[k]
+            if k == "spotify" and it[k]:
+                info("après « appliquer », lance une fois : ricectl spotify")
+                pause()
+            if k == "discord" and it[k]:
+                info("active « rice-noir » dans Vesktop > Paramètres > Thèmes")
+                pause()
+        save_theme(t)
+
+
+def interactive():
+    if not sys.stdin.isatty():
+        die("menu interactif : lance ricectl dans un terminal (ou utilise les sous-commandes, cf. ricectl help)")
+    t = load_theme()
+    while True:
+        clear()
+        print(c("1", "  rice-noir · ricectl"))
+        preview(t)
+        col = t["colors"]
+        sw = "".join(swatch(col[k], 2) for k in ("bg", "bg_alt", "fg_dim", "icon", "fg", "accent", "urgent"))
+        b = t["bar"]
+        rows = [
+            ("1", "couleurs", sw),
+            ("2", "police", f"{t['font']['family']} {t['font']['size']}/{t['font']['term_size']}"),
+            ("3", "coins, gaps, effets", f"fenêtres {t['corners']['windows']} · gap {t['windows']['gap']} · "
+                                         f"bordure {t['windows']['border']}"),
+            ("4", "barre", f"{b['position']} · {b['height']}px · {'flottante' if b['floating'] else 'collée'}"),
+            ("5", "modules affichés", f"{sum(len(t['modules'][z]) for z in ZONES)} modules"),
+            ("6", "bureaux", f"{t['workspaces']['count']} · {t['workspaces']['style']}"),
+            ("7", "horloge", f"{t['clock']['time']}  {t['clock']['date']}"),
+            ("8", "réglages des modules & apps", ""),
+            ("9", "terminal (style kitty/alacritty)", f"{t['apps']['terminal']} · {t['terminal']['palette']} · "
+                                                     f"{t['terminal']['opacity']}%"),
+            ("k", "raccourcis clavier", f"touche principale : {t['keys']['mod']}"),
+            ("s", "profils (sauver / charger / exporter)", f"{len(list_profiles())} profil(s)"),
+            ("x", "extras (clavier, météo, apps…)", ""),
+        ]
+        for k, name, val in rows:
+            print(f"    {c('1', k)}  {name:<30} {c('2', val) if val != sw else val}")
+        dirty = is_dirty(t)
+        print()
+        print(f"    {c('1', 'a')}  appliquer" + (c("33", "   ● modifications non appliquées") if dirty else ""))
+        print(f"    {c('1', 'w')}  fond d'écran        {c('2', 'image' if os.path.exists(WALLPAPER) else 'noir uni')}")
+        print(f"    {c('1', 'r')}  réinitialiser")
+        print(f"    {c('1', 'q')}  quitter")
+        r = ask("choix", "").lower()
+        actions = {"1": menu_colors, "2": menu_font, "3": menu_corners, "4": menu_bar,
+                   "5": menu_modules, "6": menu_workspaces, "7": menu_clock, "8": menu_extras,
+                   "9": menu_terminal, "k": menu_keys, "x": menu_more}
+        if r in actions:
+            actions[r](t)
+        elif r == "s":
+            t = menu_profiles(t)
+        elif r == "a":
+            apply(t)
+            pause()
+        elif r == "w":
+            p = ask("chemin de l'image (\"none\" = noir uni)", "")
+            if p:
+                set_wallpaper(p)
+                if p != "none" and os.path.exists(WALLPAPER) and ask_bool("prendre les couleurs de l'image ?", False):
+                    t["colors"] = palette_from_image(WALLPAPER)
+                    save_theme(t)
+                    ok("palette générée (pense à appliquer)")
+                pause()
+        elif r == "r":
+            if ask_bool("revenir au thème par défaut ?", False):
+                t = copy.deepcopy(DEFAULTS)
+                save_theme(t)
+        elif r == "q":
+            if dirty and ask_bool("appliquer les modifications avant de quitter ?", True):
+                apply(t)
+            return
+
+
+def set_wallpaper(p):
+    if p == "none":
+        if os.path.exists(WALLPAPER):
+            os.remove(WALLPAPER)
+        ok("fond : noir uni")
+    else:
+        p = os.path.expanduser(p)
+        if not os.path.isfile(p):
+            warn(f"fichier introuvable : {p}")
+            return
+        os.makedirs(RICE_DIR, exist_ok=True)
+        shutil.copyfile(p, WALLPAPER)
+        ok("fond d'écran copié")
+    if os.environ.get("DISPLAY"):
+        if os.path.exists(WALLPAPER) and shutil.which("feh"):
+            subprocess.run(["feh", "--no-fehbg", "--bg-fill", WALLPAPER])
+        elif shutil.which("xsetroot"):
+            subprocess.run(["xsetroot", "-solid", load_theme()["colors"]["bg"]])
+
+
+# ════════════════════════════════════════════════════════════════════
+#  CLI
+# ════════════════════════════════════════════════════════════════════
+def main(argv):
+    if not argv:
+        return interactive()
+    cmd, args = argv[0], argv[1:]
+    t = load_theme()
+
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__)
+    elif cmd == "apply":
+        apply(t, reload="--no-reload" not in args)
+    elif cmd == "preview":
+        preview(t)
+    elif cmd == "get":
+        if args:
+            v = get_key(t, args[0])
+            if v is None:
+                die(f"clé inconnue : {args[0]}")
+            print(json.dumps(v, ensure_ascii=False) if not isinstance(v, str) else v)
+        else:
+            print(json.dumps(t, indent=2, ensure_ascii=False))
+    elif cmd == "set":
+        if not args or len(args) % 2:
+            die("usage : ricectl set clé valeur [clé valeur …]")
+        for k, v in zip(args[::2], args[1::2]):
+            set_key(t, k, parse_value(v, k))
+        save_theme(t)
+        apply(t)
+    elif cmd == "preset":
+        if not args:
+            for n, p in PRESETS.items():
+                sw = "".join(swatch(p[k]) for k in ("bg", "bg_alt", "fg_dim", "icon", "fg", "accent", "urgent"))
+                print(f"  {sw}  {n}")
+            return
+        if args[0] not in PRESETS:
+            die(f"palette inconnue. dispo : {', '.join(PRESETS)}")
+        t["colors"] = dict(PRESETS[args[0]])
+        save_theme(t)
+        apply(t)
+    elif cmd == "modules":
+        if not args:
+            for z in ZONES:
+                print(f"  {ZONE_FR[z]:<7} : {' '.join(t['modules'][z]) or '-'}")
+            free = [m for m in MODULES if m not in sum((t['modules'][z] for z in ZONES), [])]
+            print(f"  dispo   : {' '.join(free) or '-'}")
+            return
+        z = ZONE_ALIAS.get(args[0].lower()) or die("zone : left/center/right (ou g/c/d)")
+        lst = [x for a in args[1:] for x in a.replace(",", " ").split()]
+        for oz in ZONES:
+            if oz != z:
+                t["modules"][oz] = [x for x in t["modules"][oz] if x not in lst]
+        t["modules"][z] = lst
+        save_theme(t)
+        apply(t)
+    elif cmd == "font":
+        if not args:
+            die('usage : ricectl font "Famille" [taille]')
+        t["font"]["family"] = args[0]
+        if len(args) > 1:
+            t["font"]["size"] = parse_value(args[1], "font.size")
+        save_theme(t)
+        apply(t)
+    elif cmd == "wallpaper":
+        if not args:
+            die("usage : ricectl wallpaper <image|none>")
+        set_wallpaper(args[0])
+    elif cmd == "edit":
+        editor = os.environ.get("EDITOR", "nano")
+        save_theme(t)
+        subprocess.call([editor, THEME_PATH])
+        apply(load_theme())
+    elif cmd == "reset":
+        t = copy.deepcopy(DEFAULTS)
+        save_theme(t)
+        apply(t)
+    elif cmd == "keys":
+        if len(args) >= 2:
+            action, combo = args[0], " ".join(args[1:])
+            if action not in KEY_ACTIONS and action not in ("mod", "arrows"):
+                die(f"action inconnue. dispo : mod, {', '.join(KEY_ACTIONS)}")
+            t["keys"][action] = combo if combo == "none" or action in ("mod", "arrows") else norm_key(combo)
+            save_theme(t)
+            apply(t)
+        else:
+            print_keys(t)
+    elif cmd == "browser":
+        if args and args[0] == "profile":
+            if len(args) < 2:
+                die("usage : ricectl browser profile <dossier du profil|auto>")
+            p = args[1] if args[1] == "auto" else os.path.abspath(os.path.expanduser(args[1]))
+            if p != "auto" and not os.path.isfile(os.path.join(p, "prefs.js")):
+                die(f"{p} ne ressemble pas à un profil (pas de prefs.js). "
+                    "Dans le navigateur : about:profiles > « Dossier racine »")
+            t["browser_theme"]["profile"] = p
+            save_theme(t)
+            ok(f"profil : {p}")
+            args = ["on"]
+        if not args or args[0] not in ("on", "off"):
+            print(f"  synchro : {'on' if t['browser_theme']['sync'] else 'off'}")
+            profs = browser_profiles()
+            for p in profs:
+                print(f"  profil  : {p}")
+            if not profs:
+                print("  profil  : aucun trouvé — ricectl browser profile <dossier>")
+            print("  usage   : ricectl browser on|off|profile <dossier>")
+            return
+        t["browser_theme"]["sync"] = args[0] == "on"
+        save_theme(t)
+        if args[0] == "on":
+            sync_browser(data_dir(), build_context(t)[0])
+        else:
+            unsync_browser()
+    elif cmd == "prompt":
+        if not args or args[0] not in ("on", "off"):
+            die("usage : ricectl prompt on|off")
+        set_prompt(args[0] == "on")
+    elif cmd == "boot":
+        run_boot(t, restore=bool(args) and args[0] == "restore")
+    elif cmd == "export":
+        export_theme(t, args[0] if args else os.path.join(HOME, f"rice-noir-{time.strftime('%Y%m%d')}.json"))
+    elif cmd == "import":
+        t = import_theme(args[0] if args else die("usage : ricectl import <fichier.json>"))
+        save_theme(t)
+        apply(t)
+    elif cmd == "spotify":
+        apply(t, reload=False, quiet=True)
+        apply_spotify()
+    elif cmd == "wallcolors":
+        if not os.path.exists(WALLPAPER):
+            die("pas de fond d'écran : ricectl wallpaper <image>")
+        t["colors"] = palette_from_image(WALLPAPER)
+        save_theme(t)
+        preview(t)
+        apply(t)
+    elif cmd == "save":
+        save_profile(t, args[0] if args else die("usage : ricectl save <nom>"))
+    elif cmd == "load":
+        t = load_profile(args[0] if args else die("usage : ricectl load <nom>"))
+        save_theme(t)
+        apply(t)
+    elif cmd == "profiles":
+        print("\n".join(list_profiles()) or "aucun profil")
+    elif cmd == "dump-default":
+        print(json.dumps(DEFAULTS, indent=2, ensure_ascii=False))
+    elif cmd == "list-modules":
+        for m, d in MODULES.items():
+            print(f"  {m:<12} {d}")
+    else:
+        die(f"commande inconnue : {cmd} (ricectl help)")
+
+
+if __name__ == "__main__":
+    import signal
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # ricectl keys | head
+    try:
+        main(sys.argv[1:])
+    except KeyboardInterrupt:
+        print()
+        sys.exit(130)

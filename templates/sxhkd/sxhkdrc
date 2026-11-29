@@ -1,0 +1,48 @@
+#
+# sxhkdrc — généré par ricectl
+# raccourcis modifiables : ricectl > raccourcis
+#
+
+# ── raccourcis perso (ricectl) ───────────────────────────────
+{{keys.block}}
+
+# ── navigation (touche principale : {{keys.mod}}) ────────────
+# focus / déplacer
+{{keys.mod}} + {_,shift + }{h,j,k,l}
+	bspc node -{f,s} {west,south,north,east}
+
+{{keys.arrows_block}}
+
+# bureaux : aller / envoyer la fenêtre
+{{keys.mod}} + {_,shift + }{1-9,0}
+	bspc {desktop -f,node -d} '^{1-9,10}'
+
+{{keys.mod}} + {comma,period}
+	bspc desktop -f {prev,next}.local
+
+# présélection
+{{keys.mod}} + ctrl + {h,j,k,l}
+	bspc node -p {west,south,north,east}
+
+{{keys.mod}} + ctrl + space
+	bspc node -p cancel
+
+# redimensionner
+{{keys.mod}} + alt + {h,j,k,l}
+	bspc node -z {left -20 0,bottom 0 20,top 0 -20,right 20 0}
+
+{{keys.mod}} + alt + shift + {h,j,k,l}
+	bspc node -z {right -20 0,top 0 20,bottom 0 -20,left 20 0}
+
+# ── média (avec notification) ────────────────────────────────
+XF86Audio{Raise,Lower}Volume
+	~/.config/rice-noir/osd.sh volume {up,down}
+
+XF86AudioMute
+	~/.config/rice-noir/osd.sh volume mute
+
+XF86Audio{Play,Next,Prev}
+	playerctl {play-pause,next,previous}
+
+XF86MonBrightness{Up,Down}
+	~/.config/rice-noir/osd.sh brightness {up,down}

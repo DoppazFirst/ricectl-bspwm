@@ -1,0 +1,7 @@
+# Python caches
+__pycache__/
+*.py[cod]
+
+# editor / OS junk
+*.swp
+.DS_Store

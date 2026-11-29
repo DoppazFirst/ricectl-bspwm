@@ -1,0 +1,51 @@
+/* rofi — généré par ricectl */
+
+configuration {
+  modi: "drun,run,window";
+  show-icons: false;
+  font: "{{font.family}} {{font.size}}";
+  drun-display-format: "{name}";
+  display-drun: "{{icon.launcher}}";
+  display-run: "run";
+  display-window: "win";
+}
+
+* {
+  bg:       {{colors.bg}};
+  bg-alt:   {{colors.bg_alt}};
+  fg:       {{colors.fg}};
+  fg-dim:   {{colors.fg_dim}};
+  ic:       {{colors.icon}};
+  accent:   {{colors.accent}};
+  bord:     {{colors.border_active}};
+  background-color: transparent;
+  text-color: @fg;
+}
+
+window {
+  width: 560px;
+  background-color: @bg;
+  border: {{windows.border}}px;
+  border-color: @bord;
+  border-radius: {{corners.windows}}px;
+  padding: 16px;
+}
+
+mainbox  { children: [ inputbar, listview ]; spacing: 12px; }
+
+inputbar {
+  children: [ prompt, entry ];
+  background-color: @bg-alt;
+  border-radius: {{corners.windows}}px;
+  padding: 10px 12px;
+  spacing: 10px;
+}
+prompt   { text-color: @ic; }
+entry    { placeholder: "rechercher…"; placeholder-color: @fg-dim; cursor: text; }
+
+listview { lines: 8; columns: 1; fixed-height: true; spacing: 2px; scrollbar: false; }
+
+element  { padding: 8px 12px; border-radius: {{corners.windows}}px; }
+element normal.normal, element alternate.normal { background-color: transparent; text-color: @fg; }
+element selected.normal { background-color: @bg-alt; text-color: @accent; }
+element-text { background-color: inherit; text-color: inherit; }

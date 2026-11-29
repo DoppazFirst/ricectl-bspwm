@@ -1,0 +1,172 @@
+{
+  "colors": {
+    "bg": "#000000",
+    "bg_alt": "#0f0f0f",
+    "fg": "#d8d8d8",
+    "fg_dim": "#4d4d4d",
+    "icon": "#8a8a8a",
+    "accent": "#ffffff",
+    "urgent": "#e06c75",
+    "border_active": "#8a8a8a",
+    "border_inactive": "#161616"
+  },
+  "font": {
+    "family": "JetBrainsMono Nerd Font",
+    "size": 10,
+    "term_size": 11
+  },
+  "corners": {
+    "windows": 8,
+    "bar": 0
+  },
+  "windows": {
+    "gap": 10,
+    "border": 1
+  },
+  "bar": {
+    "position": "top",
+    "height": 28,
+    "floating": false,
+    "margin": 10,
+    "border": 1,
+    "padding": 2,
+    "module_margin": 2,
+    "separator": "",
+    "icons": true,
+    "style": "plain"
+  },
+  "modules": {
+    "left": [
+      "bspwm",
+      "music",
+      "cava"
+    ],
+    "center": [
+      "date",
+      "recording"
+    ],
+    "right": [
+      "updates",
+      "cpu",
+      "memory",
+      "filesystem",
+      "wlan",
+      "eth",
+      "battery",
+      "control"
+    ]
+  },
+  "workspaces": {
+    "count": 5,
+    "style": "numbers",
+    "hide_empty": false
+  },
+  "clock": {
+    "time": "%H:%M",
+    "date": "%a %d %b"
+  },
+  "music": {
+    "max_len": 40,
+    "notify": true
+  },
+  "memory": {
+    "show": "used"
+  },
+  "disk": {
+    "mount": "/",
+    "show": "percent"
+  },
+  "network": {
+    "wlan_label": "%essid%",
+    "eth_label": "%local_ip%"
+  },
+  "battery": {
+    "device": "auto",
+    "adapter": "auto",
+    "low": 15
+  },
+  "effects": {
+    "shadow": false,
+    "fade": true,
+    "backend": "glx"
+  },
+  "apps": {
+    "terminal": "alacritty",
+    "launcher": "rofi -show drun",
+    "browser": "firefox",
+    "files": "thunar"
+  },
+  "browser_theme": {
+    "sync": true,
+    "profile": "auto"
+  },
+  "gtk": {
+    "enabled": true,
+    "icons": "Papirus-Dark"
+  },
+  "weather": {
+    "city": ""
+  },
+  "keyboard": {
+    "layout": "",
+    "variant": ""
+  },
+  "integrations": {
+    "btop": true,
+    "fastfetch": true,
+    "nvim": true,
+    "spotify": true,
+    "discord": true,
+    "starship": true
+  },
+  "widget": {
+    "enabled": true,
+    "position": "center",
+    "size": 72
+  },
+  "cursor": {
+    "theme": "capitaine-cursors",
+    "size": 24
+  },
+  "terminal": {
+    "padding": 14,
+    "opacity": 100,
+    "cursor": "beam",
+    "blink": true,
+    "palette": "doux"
+  },
+  "keys": {
+    "mod": "super",
+    "arrows": "desktops",
+    "terminal": "mod + Return",
+    "launcher": "mod + d",
+    "browser": "mod + b",
+    "files": "mod + e",
+    "ricectl": "mod + p",
+    "cheatsheet": "mod + slash",
+    "powermenu": "mod + x",
+    "clipboard": "mod + v",
+    "scratchpad": "mod + grave",
+    "control": "mod + a",
+    "wifi": "mod + w",
+    "bluetooth_menu": "mod + shift + b",
+    "capture": "mod + shift + s",
+    "emoji": "mod + shift + e",
+    "calc": "mod + c",
+    "colorpick": "mod + shift + c",
+    "focus": "mod + z",
+    "close": "mod + q",
+    "kill": "mod + shift + q",
+    "monocle": "mod + m",
+    "fullscreen": "mod + f",
+    "floating": "mod + s",
+    "tiled": "mod + t",
+    "gaps": "mod + g",
+    "last_desktop": "mod + Tab",
+    "reload_keys": "mod + Escape",
+    "restart": "mod + alt + r",
+    "quit": "mod + alt + q",
+    "screenshot_area": "Print",
+    "screenshot_full": "shift + Print"
+  }
+}

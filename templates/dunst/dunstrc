@@ -1,0 +1,48 @@
+# dunst — généré par ricectl
+
+[global]
+    font = "{{font.family}} {{font.size}}"
+    origin = {{notify.origin}}
+    offset = {{notify.offset}}
+    width = 320
+    notification_limit = 5
+    padding = 12
+    horizontal_padding = 14
+    frame_width = {{windows.border}}
+    frame_color = "{{colors.border_active}}"
+    separator_color = frame
+    corner_radius = {{corners.windows}}
+    gap_size = 6
+    markup = full
+    format = "<b>%s</b>\n%b"
+    alignment = left
+    icon_position = left
+    min_icon_size = 48
+    max_icon_size = 64
+    progress_bar = true
+    progress_bar_height = 6
+    progress_bar_frame_width = 0
+    progress_bar_min_width = 200
+    progress_bar_max_width = 292
+    progress_bar_corner_radius = 3
+    mouse_left_click = close_current
+    mouse_right_click = close_all
+
+[urgency_low]
+    highlight = "{{colors.accent}}"
+    background = "{{colors.bg}}"
+    foreground = "{{colors.fg_dim}}"
+    timeout = 4
+
+[urgency_normal]
+    highlight = "{{colors.accent}}"
+    background = "{{colors.bg}}"
+    foreground = "{{colors.fg}}"
+    timeout = 6
+
+[urgency_critical]
+    highlight = "{{colors.urgent}}"
+    background = "{{colors.bg}}"
+    foreground = "{{colors.accent}}"
+    frame_color = "{{colors.urgent}}"
+    timeout = 0
